@@ -584,7 +584,7 @@ def _grep_with_rg(
     rg_bin = shutil.which("rg")
     if not rg_bin:
         return None
-    cmd = [rg_bin, "--no-heading", "--color=never"]
+    cmd = [rg_bin, "--no-heading", "--color=never", "--hidden"]
     if not respect_gitignore:
         cmd.append("--no-ignore")
     if ignore_case:

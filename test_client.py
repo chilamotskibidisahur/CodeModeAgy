@@ -743,7 +743,7 @@ def main():
             with open(os.path.join(tmpdir, ".gitignore"), "w", encoding="utf-8") as fh:
                 fh.write("custom_ignored_dir/\n")
             with open(os.path.join(tmpdir, "custom_ignored_dir", "secret_gen.py"), "w", encoding="utf-8") as fh:
-                fh.write("TOKEN_XYZ = 'IGNORED'\n")
+                fh.write("TOKEN_XYZ = 'SECRET_IGNORED_SENTINEL_99'\n")
 
             r_gi = rpc(
                 28,
@@ -759,8 +759,8 @@ def main():
                             "assert any('secret_gen.py' in p for p in ff_all), ff_all\n"
                             "fz_def = fuzzy_files('secret_gen')\n"
                             "assert not fz_def, fz_def\n"
-                            "g_def = grep('IGNORED')\n"
-                            "g_all = grep('IGNORED', respect_gitignore=False)\n"
+                            "g_def = grep('SECRET_IGNORED_SENTINEL_99')\n"
+                            "g_all = grep('SECRET_IGNORED_SENTINEL_99', respect_gitignore=False)\n"
                             "assert len(g_def) == 0 and len(g_all) == 1, (g_def, g_all)\n"
                             "print('GITIGNORE_OK')\n"
                         ),
