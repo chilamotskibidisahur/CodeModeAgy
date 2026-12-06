@@ -237,7 +237,7 @@ def do_doctor():
                     "arguments": {
                         "code": (
                             "assert all(callable(globals().get(k)) for k in "
-                            "('find_files','grep','fuzzy_files','git','batch_search','outline','read_slices','apply_edits','run_checks','state'))\n"
+                            "('find_files','grep','fuzzy_files','git','batch_search','outline','read_slices','apply_edits','undo_edits','run_checks','state'))\n"
                             "print(len(find_files('*.py')), state().splitlines()[0])"
                         ),
                         "cwd": BASE,

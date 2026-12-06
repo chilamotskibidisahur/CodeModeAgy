@@ -1,15 +1,16 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Zero-dependency helper library for Code Mode Antigravity v3.0.
+"""Zero-dependency helper library for CodeModeAgy v3.1.
 
-Preloaded into persistent `py_exec` sessions by `worker.py`:
-  - Search & navigation : find_files, grep, fuzzy_files, git, batch_search, tree
+Preloaded into persistent `py_exec` sessions by `worker.py` (and runnable via CLI):
+  - Search & navigation : find_files, grep, fuzzy_files, git, batch_search, tree (.gitignore-aware)
   - Reading & structure : outline, read_slices, read_json, grep_out
-  - Atomic editing      : apply_edits (cwd-bounded, CRLF/BOM-safe, drift recovery, diff, verify)
-  - Verification        : run_checks (concurrent, ANSI-stripped, head-tail folded)
+  - Atomic editing      : apply_edits (cwd-bounded, CRLF/BOM-safe, drift + indent recovery, diff, verify), undo_edits
+  - Verification        : run_checks (concurrent, tree-kill on timeout, ANSI-stripped, head-tail folded)
   - Session diagnostics : state, strip_ansi
 """
 import ast
+import collections
 import concurrent.futures
 import difflib
 import fnmatch
@@ -18,6 +19,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -38,6 +40,24 @@ SKIP_DIRS = {
     ".nuxt",
     "target",
     ".cache",
+    "coverage",
+    "out",
+    ".turbo",
+    ".svelte-kit",
+    ".parcel-cache",
+    ".gradle",
+    ".idea",
+    "bin",
+    "obj",
+    "Library",
+    "Temp",
+    "Obj",
+    "Logs",
+    "Intermediate",
+    "Saved",
+    "DerivedDataCache",
+    "DerivedData",
+    "Pods",
 }
 
 _ANSI_RE = re.compile(
@@ -217,6 +237,8 @@ _PS_WRAPPER_RE = re.compile(
 # Bound to worker.STATE at runtime via bind_state()
 _STATE_REF = {}
 _BUILTIN_NAMES_REF = set()
+_UNDO_STACK = collections.deque(maxlen=5)
+_MAX_UNDO_BATCH_BYTES = 8 * 1024 * 1024
 
 
 def bind_state(state_dict, builtin_names):
@@ -352,10 +374,65 @@ def _matches_any_glob(name, rel_root, out_path, patterns):
     return False
 
 
-def find_files(pattern="*", root=".", limit=200, sort_by=None):
+def _has_git_repo(root_abs):
+    cur = root_abs
+    for _ in range(5):
+        if os.path.exists(os.path.join(cur, ".git")):
+            return True
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
+    return False
+
+
+def _git_list_files(root_abs):
+    """Return list of relative POSIX paths under `root_abs` respecting `.gitignore`, or None."""
+    if not os.path.isdir(root_abs) or not _has_git_repo(root_abs):
+        return None
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [
+                git_bin,
+                "--no-optional-locks",
+                "-c",
+                "core.quotePath=false",
+                "ls-files",
+                "-co",
+                "--exclude-standard",
+                "-z",
+            ],
+            cwd=root_abs,
+            capture_output=True,
+            timeout=4.0,
+        )
+        if proc.returncode != 0:
+            return None
+        raw_items = proc.stdout.split(b"\x00")
+        rels = []
+        for item in raw_items:
+            if not item:
+                continue
+            rel = item.decode("utf-8", errors="replace").replace("\\", "/")
+            # Still skip heavy vendor/cache dirs even if accidentally tracked
+            parts = rel.split("/")
+            if any(p in SKIP_DIRS for p in parts[:-1]):
+                continue
+            rels.append(rel)
+        rels.sort()
+        return rels
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore=True):
     """Find files matching glob pattern under root, returning cwd-openable paths.
 
-    Supports pipe alternation (`*.py|*.md`), brace expansion (`*.{ts,tsx}`),
+    Automatically respects `.gitignore` inside Git repositories (pass `respect_gitignore=False`
+    to include ignored files). Supports pipe alternation (`*.py|*.md`), brace expansion (`*.{ts,tsx}`),
     and `sort_by="mtime"` (newest-first).
     """
     patterns = _expand_glob_patterns(pattern)
@@ -363,25 +440,39 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None):
     cwd_abs = os.getcwd()
     collected = []
     truncated = False
-
-    # If sorting by mtime, gather all matches first (bounded reasonably) before slicing.
     collect_cap = 0 if sort_by == "mtime" else limit
 
-    for dirpath, dirnames, filenames in os.walk(root_abs):
-        dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
-        for name in sorted(filenames):
-            full = os.path.join(dirpath, name)
-            rel_root = os.path.relpath(full, root_abs).replace("\\", "/")
+    git_rels = _git_list_files(root_abs) if respect_gitignore else None
+    if git_rels is not None:
+        for rel_root in git_rels:
+            name = rel_root.rsplit("/", 1)[-1]
+            full = os.path.join(root_abs, rel_root.replace("/", os.sep))
             out_path = _format_output_path(full, cwd_abs)
             if _matches_any_glob(name, rel_root, out_path, patterns):
+                if not os.path.isfile(full):
+                    continue
                 if collect_cap and len(collected) >= collect_cap:
-                    truncated = True
                     sys.stderr.write(
                         "[code-mode] find_files truncated at limit=%d (pass limit=0 or higher for all)\n"
                         % limit
                     )
-                    return SearchList(collected, truncated=True)
+                    return SearchList([p for p, _ in collected], truncated=True)
                 collected.append((out_path, full))
+    else:
+        for dirpath, dirnames, filenames in os.walk(root_abs):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS)
+            for name in sorted(filenames):
+                full = os.path.join(dirpath, name)
+                rel_root = os.path.relpath(full, root_abs).replace("\\", "/")
+                out_path = _format_output_path(full, cwd_abs)
+                if _matches_any_glob(name, rel_root, out_path, patterns):
+                    if collect_cap and len(collected) >= collect_cap:
+                        sys.stderr.write(
+                            "[code-mode] find_files truncated at limit=%d (pass limit=0 or higher for all)\n"
+                            % limit
+                        )
+                        return SearchList([p for p, _ in collected], truncated=True)
+                    collected.append((out_path, full))
 
     if sort_by == "mtime":
         def _mtime(item):
@@ -402,61 +493,69 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None):
     return SearchList([p for p, _ in collected], truncated=truncated)
 
 
-def fuzzy_files(query, root=".", limit=30):
-    """Case-insensitive fuzzy path finder scored like Ctrl+P (token & subsequence matching)."""
+def fuzzy_files(query, root=".", limit=30, respect_gitignore=True):
+    """Case-insensitive fuzzy path finder scored like Ctrl+P (respects `.gitignore` by default)."""
     q = (query or "").strip().lower()
     if not q:
-        return find_files("*", root=root, limit=limit)
+        return find_files("*", root=root, limit=limit, respect_gitignore=respect_gitignore)
     tokens = [t for t in re.split(r"[\s/\\_-]+", q) if t]
     root_abs = os.path.abspath(root)
     cwd_abs = os.getcwd()
     scored = []
 
-    for dirpath, dirnames, filenames in os.walk(root_abs):
-        dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
-        for name in filenames:
-            full = os.path.join(dirpath, name)
-            out_path = _format_output_path(full, cwd_abs)
-            low_path = out_path.lower()
-            low_name = name.lower()
+    def _score_candidate(name, full):
+        out_path = _format_output_path(full, cwd_abs)
+        low_path = out_path.lower()
+        low_name = name.lower()
+        score = 0
+        if q == low_name:
+            score += 1000
+        elif q in low_name:
+            score += 500 - low_name.find(q) * 2
+        elif q in low_path:
+            score += 250 - low_path.find(q)
+        if tokens and all(t in low_path for t in tokens):
+            score += 180 + sum(40 for t in tokens if t in low_name)
+        if score == 0:
+            idx = 0
+            consec = 0
+            bonus = 0
+            for ci, ch in enumerate(low_path):
+                if idx < len(q) and ch == q[idx]:
+                    idx += 1
+                    consec += 1
+                    if ci == 0 or low_path[ci - 1] in "/_- .":
+                        bonus += 12
+                    bonus += consec * 2
+                else:
+                    consec = 0
+            if idx == len(q):
+                score = 50 + bonus
+        if score > 0:
+            scored.append((-score, len(out_path), out_path, full))
 
-            score = 0
-            # Direct substring match on filename or full path
-            if q == low_name:
-                score += 1000
-            elif q in low_name:
-                score += 500 - low_name.find(q) * 2
-            elif q in low_path:
-                score += 250 - low_path.find(q)
-
-            # Multi-token match
-            if tokens and all(t in low_path for t in tokens):
-                score += 180 + sum(40 for t in tokens if t in low_name)
-
-            # Ordered subsequence match
-            if score == 0:
-                idx = 0
-                consec = 0
-                bonus = 0
-                for ci, ch in enumerate(low_path):
-                    if idx < len(q) and ch == q[idx]:
-                        idx += 1
-                        consec += 1
-                        if ci == 0 or low_path[ci - 1] in "/_- .":
-                            bonus += 12
-                        bonus += consec * 2
-                    else:
-                        consec = 0
-                if idx == len(q):
-                    score = 50 + bonus
-
-            if score > 0:
-                # Prefer shorter paths on tie
-                scored.append((-score, len(out_path), out_path))
+    git_rels = _git_list_files(root_abs) if respect_gitignore else None
+    if git_rels is not None:
+        for rel_root in git_rels:
+            name = rel_root.rsplit("/", 1)[-1]
+            full = os.path.join(root_abs, rel_root.replace("/", os.sep))
+            _score_candidate(name, full)
+    else:
+        for dirpath, dirnames, filenames in os.walk(root_abs):
+            dirnames[:] = [d for d in dirnames if d not in SKIP_DIRS]
+            for name in filenames:
+                _score_candidate(name, os.path.join(dirpath, name))
 
     scored.sort()
-    truncated = bool(limit and len(scored) > limit)
-    top = [p for _, _, p in (scored[:limit] if limit else scored)]
+    top = []
+    truncated = False
+    for _, _, out_path, full in scored:
+        if not os.path.isfile(full):
+            continue
+        if limit and len(top) >= limit:
+            truncated = True
+            break
+        top.append(out_path)
     return SearchList(top, truncated=truncated)
 
 
@@ -480,11 +579,14 @@ def _grep_with_rg(
     multiline,
     context,
     fixed_strings,
+    respect_gitignore=True,
 ):
     rg_bin = shutil.which("rg")
     if not rg_bin:
         return None
     cmd = [rg_bin, "--no-heading", "--color=never"]
+    if not respect_gitignore:
+        cmd.append("--no-ignore")
     if ignore_case:
         cmd.append("-i")
     if fixed_strings:
@@ -565,6 +667,7 @@ def grep(
     multiline=False,
     context=0,
     fixed_strings=False,
+    respect_gitignore=True,
 ):
     """Search regex/text across files. Uses `rg` when available, else pure Python.
 
@@ -591,6 +694,7 @@ def grep(
             multiline,
             context,
             fixed_strings,
+            respect_gitignore=respect_gitignore,
         )
         if rg_res is not None:
             return rg_res
@@ -607,7 +711,7 @@ def grep(
     else:
         primary_globs = user_globs or ft_globs or ["*"]
         combined_glob = "|".join(primary_globs)
-        candidate_files = find_files(combined_glob, root_abs, limit=0)
+        candidate_files = find_files(combined_glob, root_abs, limit=0, respect_gitignore=respect_gitignore)
         if user_globs and ft_globs:
             candidate_files = [
                 p for p in candidate_files
@@ -1484,8 +1588,10 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
         has_bom = False
         eol = "\n"
         orig_mode = None
+        orig_bytes = None
         if existed:
             raw = open(abs_path, "rb").read()
+            orig_bytes = raw
             has_bom = raw.startswith(b"\xef\xbb\xbf")
             old_text = raw.decode("utf-8-sig", errors="replace").replace("\r\n", "\n")
             eol = "\r\n" if raw.count(b"\r\n") > 0 and raw.count(b"\r\n") >= raw.count(b"\n") // 2 else "\n"
@@ -1511,6 +1617,8 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
             "abs_path": abs_path,
             "real_target": real_target,
             "rel_path": rel_path,
+            "existed": existed,
+            "orig_bytes": orig_bytes,
             "created": not existed,
             "has_bom": has_bom,
             "eol": eol,
@@ -1588,19 +1696,91 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
                     occ = global_occ
                     shifts.append("hunk#%d drifted L%d->L%d" % (hi + 1, ref_line, actual_line))
 
-        if not occ:
+        # Indent & trailing-whitespace tolerant fallback (strictly requires a globally/window-unique match)
+        custom_span = None
+        if not occ and not replace_all and len(t_norm.strip()) >= 6:
+            had_nl = t_norm.endswith("\n")
+            t_lines = t_norm[:-1].split("\n") if had_nl else t_norm.split("\n")
+            f_lines = norm.split("\n")
+            n_t = len(t_lines)
+            if 1 <= n_t <= len(f_lines):
+                lo_idx = max(0, (int(start_line) - 51) if bounded and start_line is not None else 0)
+                hi_idx = min(
+                    len(f_lines) - n_t,
+                    (int(end_line) + 50 - n_t) if bounded and end_line is not None else (len(f_lines) - n_t),
+                )
+                cand_hits = []
+                for idx_l in range(lo_idx, hi_idx + 1):
+                    delta = None
+                    ok_match = True
+                    for k in range(n_t):
+                        fl = f_lines[idx_l + k].rstrip(" \t")
+                        tl = t_lines[k].rstrip(" \t")
+                        if not fl and not tl:
+                            continue
+                        if (not fl) != (not tl) or fl.lstrip(" \t") != tl.lstrip(" \t"):
+                            ok_match = False
+                            break
+                        f_ws = len(fl[: len(fl) - len(fl.lstrip(" \t"))].expandtabs(4))
+                        t_ws = len(tl[: len(tl) - len(tl.lstrip(" \t"))].expandtabs(4))
+                        if delta is None:
+                            delta = f_ws - t_ws
+                        elif (f_ws - t_ws) != delta:
+                            ok_match = False
+                            break
+                    if ok_match and delta is not None:
+                        cand_hits.append((idx_l, delta))
+                if len(cand_hits) == 1:
+                    match_idx, delta = cand_hits[0]
+                    # Compute exact character span [c_start, c_end) in `norm`
+                    c_start = starts[match_idx]
+                    end_line_idx = match_idx + n_t - 1
+                    if had_nl and end_line_idx + 1 < len(starts):
+                        c_end = starts[end_line_idx + 1]
+                    else:
+                        c_end = starts[end_line_idx] + len(f_lines[end_line_idx])
+                    # Re-indent replacement lines by `delta` spaces while preserving tabs if file uses tabs
+                    first_fl = next(
+                        (f_lines[match_idx + k] for k in range(n_t) if f_lines[match_idx + k].strip()),
+                        "",
+                    )
+                    use_tabs = first_fl.startswith("\t")
+                    rep_had_nl = r_norm.endswith("\n")
+                    r_lines = r_norm[:-1].split("\n") if rep_had_nl else r_norm.split("\n")
+                    adj_lines = []
+                    for rl in r_lines:
+                        if not rl.strip():
+                            adj_lines.append("")
+                            continue
+                        cur_ws = len(rl[: len(rl) - len(rl.lstrip(" \t"))].expandtabs(4))
+                        new_ws = max(0, cur_ws + delta)
+                        prefix = ("\t" * (new_ws // 4) + " " * (new_ws % 4)) if use_tabs else (" " * new_ws)
+                        adj_lines.append(prefix + rl.lstrip(" \t"))
+                    adj_rep = "\n".join(adj_lines) + ("\n" if (had_nl and rep_had_nl) or (rep_had_nl and not had_nl and c_end <= len(norm)) else "")
+                    if not had_nl and rep_had_nl:
+                        adj_rep = "\n".join(adj_lines) + "\n"
+                    elif had_nl and not rep_had_nl:
+                        adj_rep = "\n".join(adj_lines)
+                    else:
+                        adj_rep = "\n".join(adj_lines) + ("\n" if rep_had_nl else "")
+                    custom_span = (c_start, c_end, adj_rep, hi + 1)
+                    shifts.append("hunk#%d auto-indented@L%d" % (hi + 1, match_idx + 1))
+
+        if not occ and custom_span is None:
             hint = _closest_line_hint(norm, t_norm)
             raise ValueError("Hunk #%d target not found in %s.%s" % (hi + 1, rel_path, hint))
 
-        if len(occ) > 1 and not replace_all:
-            lines_str = ", ".join("L%d" % _offset_to_line(starts, o) for o in occ[:6])
-            raise ValueError(
-                "Hunk #%d target matched %d times in %s (%s). Add surrounding context, start_line/end_line, or replace_all=True."
-                % (hi + 1, len(occ), rel_path, lines_str)
-            )
-
-        for o in occ:
-            spans.append((o, o + len(t_norm), r_norm, hi + 1))
+        if custom_span is not None:
+            spans.append(custom_span)
+        else:
+            if len(occ) > 1 and not replace_all:
+                lines_str = ", ".join("L%d" % _offset_to_line(starts, o) for o in occ[:6])
+                raise ValueError(
+                    "Hunk #%d target matched %d times in %s (%s). Add surrounding context, start_line/end_line, or replace_all=True."
+                    % (hi + 1, len(occ), rel_path, lines_str)
+                )
+            for o in occ:
+                spans.append((o, o + len(t_norm), r_norm, hi + 1))
 
     # Reject overlapping spans
     spans.sort(key=lambda x: (x[0], x[1]))
@@ -1638,6 +1818,8 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
         "abs_path": abs_path,
         "real_target": real_target,
         "rel_path": rel_path,
+        "existed": True,
+        "orig_bytes": raw,
         "created": False,
         "has_bom": has_bom,
         "eol": eol,
@@ -1722,13 +1904,29 @@ def apply_edits(
 
     applied = []
     commit_errors = list(errors)
+    undo_records = []
+    undo_bytes = 0
     if not dry_run:
         for plan in plans:
             try:
                 _commit_planned_write(plan)
                 applied.append(plan)
+                ob = plan.get("orig_bytes")
+                undo_bytes += len(ob) if ob else 0
+                undo_records.append(
+                    {
+                        "abs_path": plan["abs_path"],
+                        "real_target": plan["real_target"],
+                        "rel_path": plan["rel_path"],
+                        "existed": bool(plan.get("existed", True)),
+                        "orig_bytes": ob,
+                        "orig_mode": plan.get("orig_mode"),
+                    }
+                )
             except Exception as exc:
                 commit_errors.append((-1, "%s: %s" % (plan["rel_path"], exc)))
+        if undo_records and undo_bytes <= _MAX_UNDO_BATCH_BYTES:
+            _UNDO_STACK.append(undo_records)
     else:
         applied = list(plans)
 
@@ -1788,6 +1986,55 @@ def apply_edits(
     return res
 
 
+def undo_edits(steps=1):
+    """Revert the last `steps` committed `apply_edits()` batches from in-memory snapshot history."""
+    n = max(1, int(steps or 1))
+    if not _UNDO_STACK:
+        return EditResult("[undo_edits] Nothing to undo (history stack is empty).", ok=False)
+    restored = []
+    batches = 0
+    errors = []
+    while batches < n and _UNDO_STACK:
+        records = _UNDO_STACK.pop()
+        batches += 1
+        for rec in reversed(records):
+            target_path = rec["real_target"] if os.path.islink(rec["abs_path"]) else rec["abs_path"]
+            try:
+                if not rec["existed"]:
+                    if os.path.exists(target_path):
+                        os.unlink(target_path)
+                    restored.append("deleted %s" % rec["rel_path"])
+                else:
+                    parent = os.path.dirname(target_path)
+                    if parent:
+                        os.makedirs(parent, exist_ok=True)
+                    fd, tmp_path = tempfile.mkstemp(prefix=".cm_undo_", dir=parent or ".")
+                    try:
+                        with os.fdopen(fd, "wb") as fh:
+                            fh.write(rec["orig_bytes"] or b"")
+                        if rec["orig_mode"] is not None:
+                            try:
+                                os.chmod(tmp_path, rec["orig_mode"])
+                            except OSError:
+                                pass
+                        os.replace(tmp_path, target_path)
+                    except BaseException:
+                        try:
+                            os.unlink(tmp_path)
+                        except OSError:
+                            pass
+                        raise
+                    restored.append("restored %s" % rec["rel_path"])
+            except Exception as exc:
+                errors.append("%s: %s" % (rec["rel_path"], exc))
+    lines = ["[undo_edits %s] %d batch(es), %d file action(s)" % ("PARTIAL" if errors else "OK", batches, len(restored))]
+    for item in restored:
+        lines.append("  - %s" % item)
+    for err in errors:
+        lines.append("  - [error] %s" % err)
+    return EditResult("\n".join(lines), ok=(not errors), applied=restored, failed=errors)
+
+
 # ---------------------------------------------------------------------------
 # Concurrent Build / Lint / Test Runner (`run_checks`)
 # ---------------------------------------------------------------------------
@@ -1824,6 +2071,25 @@ def _maybe_unwrap_direct_cmd(cmd_str):
     return [resolved] + argv[1:]
 
 
+def _kill_proc_tree(proc):
+    if proc is None or proc.poll() is not None:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=3,
+            )
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            proc.kill()
+        except OSError:
+            pass
+
+
 def _run_one_check(spec, default_cwd, default_timeout, deadline):
     if isinstance(spec, str):
         cmd_str = spec
@@ -1850,20 +2116,26 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline):
     env = os.environ.copy()
     env.setdefault("NO_COLOR", "1")
     env.setdefault("PYTHONUTF8", "1")
+    popen_kw = {}
+    if os.name != "nt":
+        popen_kw["start_new_session"] = True
+    proc = None
     try:
-        proc = subprocess.run(
+        proc = subprocess.Popen(
             direct_argv if direct_argv is not None else cmd_str,
             cwd=work_dir,
             shell=(direct_argv is None),
-            capture_output=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
             encoding="utf-8",
             errors="replace",
-            timeout=eff_timeout,
             env=env,
+            **popen_kw,
         )
+        out, err = proc.communicate(timeout=eff_timeout)
         elapsed = time.perf_counter() - t0
-        combined = strip_ansi((proc.stdout or "") + ("\n" + proc.stderr if proc.stderr else "")).strip()
+        combined = strip_ansi((out or "") + ("\n" + err if err else "")).strip()
         return {
             "name": name,
             "cmd": cmd_str,
@@ -1872,10 +2144,15 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline):
             "elapsed": elapsed,
             "output": combined,
         }
-    except subprocess.TimeoutExpired as exc:
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc)
+        out, err = "", ""
+        if proc is not None:
+            try:
+                out, err = proc.communicate(timeout=2)
+            except Exception:
+                pass
         elapsed = time.perf_counter() - t0
-        out = exc.stdout if isinstance(exc.stdout, str) else (exc.stdout.decode("utf-8", "replace") if exc.stdout else "")
-        err = exc.stderr if isinstance(exc.stderr, str) else (exc.stderr.decode("utf-8", "replace") if exc.stderr else "")
         combined = strip_ansi((out or "") + ("\n" + err if err else "")).strip()
         return {
             "name": name,
@@ -1883,9 +2160,10 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline):
             "ok": False,
             "exit_code": 124,
             "elapsed": elapsed,
-            "output": ("[TIMEOUT after %.1fs]\n" % eff_timeout) + combined,
+            "output": ("[TIMEOUT after %.1fs — process tree killed]\n" % eff_timeout) + combined,
         }
     except Exception as exc:
+        _kill_proc_tree(proc)
         elapsed = time.perf_counter() - t0
         return {
             "name": name,
@@ -1952,9 +2230,71 @@ def get_helpers():
         "outline": outline,
         "read_slices": read_slices,
         "apply_edits": apply_edits,
+        "undo_edits": undo_edits,
         "run_checks": run_checks,
         "read_json": read_json,
         "tree": tree,
         "state": state,
         "strip_ansi": strip_ansi,
     }
+
+
+def _main_cli(argv):
+    """Lightweight CLI entrypoint for swarm workers / subagents without MCP access."""
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(
+            "CodeModeAgy CLI (for subagents / terminal use):\n"
+            "  python cm_helpers.py outline <file1> [file2 ...]\n"
+            "  python cm_helpers.py search  '<json_queries_or_regex>'\n"
+            "  python cm_helpers.py slices  '<json_specs>'\n"
+            "  python cm_helpers.py edits   '<json_edits>' [--dry-run] [--verify '<cmd>']\n"
+            "  python cm_helpers.py checks  '<cmd1>' ['<cmd2>' ...]"
+        )
+        return 0
+
+    cmd = argv[0].lower()
+    rest = argv[1:]
+    if cmd == "outline":
+        print(outline(rest))
+        return 0
+    if cmd == "search":
+        if not rest:
+            raise SystemExit("Usage: python cm_helpers.py search '<json_queries_or_pattern>'")
+        raw = rest[0]
+        try:
+            parsed = json.loads(raw)
+            queries = parsed if isinstance(parsed, list) else [parsed]
+        except ValueError:
+            queries = [{"type": "regex", "pattern": raw}]
+        print(batch_search(queries))
+        return 0
+    if cmd == "slices":
+        if not rest:
+            raise SystemExit("Usage: python cm_helpers.py slices '<json_specs>'")
+        print(read_slices(json.loads(rest[0])))
+        return 0
+    if cmd == "edits":
+        if not rest:
+            raise SystemExit("Usage: python cm_helpers.py edits '<json_edits>' [--dry-run] [--verify CMD]")
+        edits_obj = json.loads(rest[0])
+        dry = "--dry-run" in rest[1:]
+        v_cmd = None
+        if "--verify" in rest[1:]:
+            vi = rest.index("--verify")
+            if vi + 1 < len(rest):
+                v_cmd = rest[vi + 1]
+        res = apply_edits(edits_obj, dry_run=dry, verify=v_cmd)
+        print(res)
+        return 0 if res.ok else 1
+    if cmd == "checks":
+        if not rest:
+            raise SystemExit("Usage: python cm_helpers.py checks '<cmd1>' ['<cmd2>' ...]")
+        res = run_checks(rest)
+        print(res)
+        return 0 if res.ok else 1
+    raise SystemExit("Unknown CLI command '%s'. Run with --help." % cmd)
+
+
+if __name__ == "__main__":
+    raise SystemExit(_main_cli(sys.argv[1:]))

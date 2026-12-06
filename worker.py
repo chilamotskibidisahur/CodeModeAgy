@@ -1,16 +1,16 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Persistent Python worker for Code Mode Antigravity v3.0.
+"""Persistent Python worker for CodeModeAgy v3.1.
 
 Features:
   - Preserves variables, imports, and functions across calls
   - Auto-reloads modified local .py modules between calls
   - Hides redundant [value] None outputs
-  - Smart Overflow: strips ANSI, caps inline output at 8800B UTF-8 (anti-spill), saves full
-    stdout/stderr into `_last_out`/`_last_err` and returns head+tail preview
+  - Shared-budget Smart Overflow: strips ANSI, guarantees combined stdout+stderr+value stays
+    within 8800B UTF-8 (anti-spill), saves full stdout/stderr into `_last_out`/`_last_err`
   - Watchdog timeout: captures partial stdout/stderr and hung call stack before exit
   - Built-in zero-dependency helpers (via cm_helpers.py): find_files, grep, fuzzy_files, git,
-    batch_search, outline, read_slices, apply_edits, run_checks, grep_out, read_json, tree, state
+    batch_search, outline, read_slices, apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state
   - Bounded linecache so long sessions do not leak memory
 """
 import ast
@@ -289,10 +289,7 @@ def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, se
         if last_expr is not None:
             value = eval(compile(ast.Expression(last_expr.value), filename, "eval"), STATE)
             if value is not None:
-                val_repr = cm_helpers.slice_utf8_bytes(
-                    cm_helpers.strip_ansi(repr(value)),
-                    min(20000, limit),
-                )
+                val_repr = cm_helpers.strip_ansi(repr(value))
                 has_value = True
     except BaseException:
         ok = False
@@ -315,10 +312,36 @@ def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, se
         if sent[0]:
             return
         sent[0] = True
-        stdout_text = _smart_overflow(out_buf.getvalue().decode("utf-8", "replace"), limit, "_last_out", "overflow")
-        stderr_text = _smart_overflow(
-            err_buf.getvalue().decode("utf-8", "replace"), limit, "_last_err", "stderr overflow"
-        )
+        raw_out = cm_helpers.strip_ansi(out_buf.getvalue().decode("utf-8", "replace"))
+        raw_err = cm_helpers.strip_ansi(err_buf.getvalue().decode("utf-8", "replace"))
+        out_b = len(raw_out.encode("utf-8", "replace"))
+        err_b = len(raw_err.encode("utf-8", "replace"))
+        val_b = len((val_repr or "").encode("utf-8", "replace")) if has_value else 0
+
+        # Allocate shared UTF-8 byte budget across active streams so combined response never spills
+        total_b = out_b + err_b + val_b
+        if total_b <= limit:
+            stdout_text = raw_out
+            stderr_text = raw_err
+        else:
+            # Reserve budget proportionally with sensible minimums per active stream
+            active = (1 if out_b else 0) + (1 if err_b else 0) + (1 if val_b else 0)
+            usable = max(400, limit - 60 * active)
+            if has_value and val_b:
+                val_cap = min(val_b, max(200, usable // 4 if (out_b or err_b) else usable))
+                val_repr = cm_helpers.slice_utf8_bytes(val_repr, val_cap)
+                usable = max(300, usable - len(val_repr.encode("utf-8", "replace")))
+            if out_b and err_b:
+                out_share = max(250, min(usable - 250, int(usable * (out_b / float(out_b + err_b)))))
+                err_share = max(250, usable - out_share)
+            elif out_b:
+                out_share, err_share = usable, usable
+            else:
+                out_share, err_share = usable, usable
+            stdout_text = _smart_overflow(raw_out, out_share, "_last_out", "overflow") if out_b else ""
+            stderr_text = _smart_overflow(raw_err, err_share, "_last_err", "stderr overflow") if err_b else ""
+            if has_value and val_repr and val_b > len(val_repr.encode("utf-8", "replace")):
+                pass
         result = {
             "ok": ok,
             "stdout": stdout_text,

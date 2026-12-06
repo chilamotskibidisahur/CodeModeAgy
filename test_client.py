@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for Code Mode Antigravity v3.0 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.1 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.0.0", init
+    assert init["result"]["serverInfo"]["version"] == "3.1.0", init
 
     tools = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
     print("tools:", tools)
@@ -94,7 +94,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.0.0' in h[2] for h in hits), hits\n"
+                    "assert any('3.1.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -655,6 +655,131 @@ def main():
         )
         assert hp_home.returncode == 0 and hp_home.stdout.strip() == "{}", hp_home.stdout
 
+        # 16. v3.1: Non-blocking session_start.py when stdin stays open after JSON
+        hp_open = subprocess.Popen(
+            [sys.executable, "-u", ss_script],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            hp_open.stdin.write(json.dumps({"workspaceDir": tmpdir}))
+            hp_open.stdin.flush()
+            # Intentionally do NOT close stdin before waiting!
+            out_line = hp_open.stdout.readline()
+            hp_open.wait(timeout=2.0)
+            assert "[code-mode startup snapshot]" in out_line, out_line
+        finally:
+            try:
+                hp_open.stdin.close()
+            except Exception:
+                pass
+
+        # 17. v3.1: Shared 8800B UTF-8 budget across simultaneous stdout + stderr
+        r_shared = rpc(
+            26,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "import sys\n"
+                        "print('OUT_LINE_' + 'A'*70 + '\\n' + ('O'*70 + '\\n')*110)\n"
+                        "sys.stderr.write('ERR_LINE_' + 'B'*70 + '\\n' + ('E'*70 + '\\n')*110)\n"
+                    ),
+                },
+            },
+        )
+        t_shared = r_shared["result"]["content"][0]["text"]
+        shared_bytes = len(t_shared.encode("utf-8"))
+        assert shared_bytes <= 9100 and "_last_out" in t_shared and "_last_err" in t_shared, (shared_bytes, t_shared[:200])
+
+        # 18. v3.1: Indent-tolerant auto-matching + undo_edits() restoring modified & created files
+        r_undo = rpc(
+            27,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "import os\n"
+                        "before_alpha = open('src/alpha_service.py', 'rb').read()\n"
+                        "# Target is written at 0-space indent while actual method in alpha_service.py is 4-space indented!\n"
+                        "res_ind = apply_edits([\n"
+                        "  {'path': 'src/alpha_service.py', 'hunks': [{\n"
+                        "      'target': \"def run(self):\\n    return 'TOKEN_XYZ'\",\n"
+                        "      'replacement': \"def run(self):\\n    val = 999\\n    return val\",\n"
+                        "  }]},\n"
+                        "  {'path': 'src/temp_undo_file.py', 'create': 'TEMP = True\\n'},\n"
+                        "])\n"
+                        "assert res_ind.ok and 'auto-indented' in res_ind, res_ind\n"
+                        "edited_txt = open('src/alpha_service.py', encoding='utf-8').read()\n"
+                        "assert '    def run(self):\\n        val = 999\\n        return val' in edited_txt, edited_txt\n"
+                        "assert os.path.exists('src/temp_undo_file.py')\n"
+                        "\n"
+                        "# Now revert via undo_edits() -> exact bytes restored & temp file deleted!\n"
+                        "u_res = undo_edits()\n"
+                        "assert u_res.ok and not os.path.exists('src/temp_undo_file.py'), u_res\n"
+                        "assert open('src/alpha_service.py', 'rb').read() == before_alpha\n"
+                        "print('INDENT_AND_UNDO_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_undo["result"]["isError"] is False and "INDENT_AND_UNDO_OK" in r_undo["result"]["content"][0]["text"], r_undo
+
+        # 19. v3.1: .gitignore-aware find_files, fuzzy_files, and grep inside a Git repo
+        import shutil as _shutil
+        git_bin = _shutil.which("git")
+        if git_bin:
+            # Remove empty dummy .git folder created earlier and init a real git repo
+            _shutil.rmtree(os.path.join(tmpdir, ".git"), ignore_errors=True)
+            subprocess.run([git_bin, "init", "-q"], cwd=tmpdir, check=True)
+            os.makedirs(os.path.join(tmpdir, "custom_ignored_dir"), exist_ok=True)
+            with open(os.path.join(tmpdir, ".gitignore"), "w", encoding="utf-8") as fh:
+                fh.write("custom_ignored_dir/\n")
+            with open(os.path.join(tmpdir, "custom_ignored_dir", "secret_gen.py"), "w", encoding="utf-8") as fh:
+                fh.write("TOKEN_XYZ = 'IGNORED'\n")
+
+            r_gi = rpc(
+                28,
+                "tools/call",
+                {
+                    "name": "py_exec",
+                    "arguments": {
+                        "session": "v3test",
+                        "code": (
+                            "ff_def = find_files('*.py')\n"
+                            "ff_all = find_files('*.py', respect_gitignore=False)\n"
+                            "assert not any('secret_gen.py' in p for p in ff_def), ff_def\n"
+                            "assert any('secret_gen.py' in p for p in ff_all), ff_all\n"
+                            "fz_def = fuzzy_files('secret_gen')\n"
+                            "assert not fz_def, fz_def\n"
+                            "g_def = grep('IGNORED')\n"
+                            "g_all = grep('IGNORED', respect_gitignore=False)\n"
+                            "assert len(g_def) == 0 and len(g_all) == 1, (g_def, g_all)\n"
+                            "print('GITIGNORE_OK')\n"
+                        ),
+                    },
+                },
+            )
+            assert r_gi["result"]["isError"] is False and "GITIGNORE_OK" in r_gi["result"]["content"][0]["text"], r_gi
+
+        # 20. v3.1: CLI entrypoint on cm_helpers.py (for swarm workers without MCP)
+        cm_cli = subprocess.run(
+            [sys.executable, "-u", os.path.join(BASE, "cm_helpers.py"), "outline", "src/alpha_service.py"],
+            cwd=tmpdir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=10,
+        )
+        assert cm_cli.returncode == 0 and "class AlphaService" in cm_cli.stdout, cm_cli.stdout + cm_cli.stderr
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
         rpc(25, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
 
@@ -662,7 +787,7 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.0 CHECKS PASSED")
+    print("ALL V3.1 CHECKS PASSED")
 
 
 if __name__ == "__main__":

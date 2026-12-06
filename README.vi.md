@@ -4,10 +4,10 @@
 
 **Phiên Python REPL sống & bộ tăng tốc gom lệnh MCP không dependency cho Google Antigravity — 2 tool, schema 1.5 KB, 0 spill.**
 
+[![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt)
-[![Version 3.0.0](https://img.shields.io/badge/version-3.0.0-2ea44f)](#tính-năng-nổi-bật)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật)
-[![MCP Stdio](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-6e5494)](#cài-đặt)
+[![Version 3.1.0](https://img.shields.io/badge/version-3.1.0-2ea44f)](#tính-năng-nổi-bật-v310)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v310)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
@@ -16,39 +16,49 @@
 
 ---
 
-AI coding agent tốn rất nhiều token và độ trễ review tuần tự khi tìm kiếm, đọc outline, sửa nhiều file và chạy kiểm tra từng lệnh rời rạc.
+**CodeModeAgy `v3.1.0`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic tự căn lề + hoàn tác `undo_edits()`, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
 
-**CodeModeAgy** giải quyết việc này bằng một máy chủ MCP viết bằng Python thuần (**0 thư viện ngoài**, chỉ đúng 2 tool `py_exec` + `py_reset` với schema **1.5 KB**) kèm hook `SessionStart` chụp nhanh workspace. Agent chỉ cần gom tìm kiếm, outline nhiều file, sửa nhiều file atomic + verify, chạy build/test song song và phân tích dữ liệu trên RAM vào **1 lượt gọi duy nhất**.
+## ✨ Tính năng nổi bật (`v3.1.0`)
 
-## ✨ Tính năng nổi bật
+* **Ngân sách chung chống tràn spill tuyệt đối (`<= 8,800 B`)**: Tự động xóa mã ANSI và chia sẻ hạn mức `8,800` byte UTF-8 chung giữa `stdout + stderr + value` (tránh tràn file tạm ngay cả khi cả 2 luồng cùng lớn), lưu bản gốc vào `_last_out` / `_last_err` để lọc bằng `grep_out(...)`.
+* **Sửa nhiều file Atomic + Tự căn Indent + Hoàn tác trên RAM (`apply_edits`, `undo_edits`)**:
+  * Kiểm tra toàn bộ hunk & chồng lấn trước khi ghi (`0` file bị sửa khi lỗi, hoặc `best_effort=True`).
+  * Khóa ghi trong `cwd` & chặn `.git`, giữ nguyên `CRLF/LF` + `UTF-8 BOM`, tự cứu lệch dòng (`<=50` dòng) **và tự căn lại khi lệch thụt lề (indent)**, kèm lệnh `verify` ngay sau khi ghi.
+  * Lưu lịch sử trước khi sửa trên RAM để gọi **`undo_edits()`** khôi phục tức thì trong vài mili-giây.
+* **Tìm kiếm tôn trọng `.gitignore` (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Tự dùng `git ls-files -co --exclude-standard` trong Git repo để bỏ qua ngay các thư mục rác/build, kèm `git()` khóa cứng chỉ-đọc.
+* **Outline đa ngôn ngữ & Đọc lát cắt (`outline`, `read_slices`)**: Python dùng `ast` chuẩn 100%, hỗ trợ TS/JS, Vue/Svelte/HTML, CSS/SCSS, Go, Rust, C#/Java/C++, Lua/Luau, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
+* **Kiểm tra song song có Tree-Kill (`run_checks`)**: Chạy tối đa 12 lệnh song song, bỏ qua khởi động lạnh PowerShell trên Windows và tự diệt sạch cây tiến trình con (`taskkill /F /T` / `killpg`) khi timeout.
+* **Hook `SessionStart` không khóa pipe (`session_start.py`) & Cổng CLI cho Swarm**: Bơm snapshot `<=1.5 KB` không sợ treo `stdin`, đồng thời hỗ trợ `python cm_helpers.py outline|search|slices|edits|checks` cho các subagent không có MCP.
 
-* **Python REPL sống (`py_exec` / `py_reset`)**: Giữ nguyên biến, import và hàm qua nhiều lượt; tự động reload module `.py` cục bộ khi sửa; hỗ trợ chạy song song nhiều phiên (`session="<tên>"`); bắt được stdout từng phần và call stack khi bị timeout.
-* **Chống tràn spill (`<= 8.8 KB`)**: Tự động xóa mã màu ANSI và giới hạn output inline ở **`8,800` byte UTF-8** (không cắt tràn ra file tạm), đồng thời lưu toàn bộ nội dung gốc vào `_last_out` / `_last_err` để lọc lại bằng `grep_out(...)`.
-* **Sửa nhiều file Atomic (`apply_edits`)**: Kiểm tra toàn bộ hunk và chồng lấn trên RAM trước khi ghi (`0` file bị sửa nếu có lỗi, hoặc bật `best_effort=True`), khóa ghi trong `cwd` và chặn `.git`, giữ nguyên `CRLF/LF` + `UTF-8 BOM`, tự cứu lệch dòng (`<=50` dòng), trả diff gọn `±2` dòng và chạy lệnh `verify` ngay trong 1 lượt.
-* **Bản đồ Symbol & Đọc lát cắt (`outline`, `read_slices`)**: Trích xuất `[startLine, endLine]` tối đa 40 file — Python dùng `ast` chuẩn 100%, hỗ trợ TS/JS (kèm route & test), HTML/Vue/Svelte, CSS/SCSS, Go, Rust, C#/Java/C++, Lua/Luau, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
-* **Tìm kiếm gom song song (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Chạy song song tối đa 20 truy vấn hỗn hợp (`text`, `regex`, `glob`, `fuzzy`, `git` chỉ-đọc) trong 1 lượt; tự dùng `ripgrep` (`rg`) nếu máy có cài và tự fallback Python thuần.
-* **Chạy kiểm tra song song (`run_checks`)**: Chạy tối đa 12 lệnh build/lint/test cùng lúc, bỏ qua khởi động lạnh PowerShell với binary trực tiếp trên Windows, rút gọn lệnh PASS thành 1 dòng và nén Head-Tail lệnh FAIL.
-* **Hook `SessionStart` (`session_start.py`)**: Bơm 1 snapshot `<=1.5 KB` ngay khi mở phiên (workspace, git branch/dirty an toàn, stack/manifest, cây thư mục nông, cảnh báo rule file >12 KB); tự trả `{}` im lặng nếu không mở workspace.
+## 📊 Benchmark 4 chiều (155 file nguồn + 600 file rác `.gitignore`, Windows 11)
 
-## 📊 Benchmark thực tế (Repo 155 file + Git, Windows 11)
+Đo trực tiếp qua giao thức MCP stdio JSON-RPC (trung vị 3 lần chạy warm):
 
-Đo trực tiếp qua MCP stdio JSON-RPC (trung vị 3 lần chạy warm):
-
-| Bài test | Bản `v2.1` cũ | **CodeModeAgy `v3.0`** | MCP 5 tool Node.js (`agy-fast`) |
-|---|---:|---:|---:|
-| **Tool schema nạp mỗi lượt LLM** | 2 tools / `1,296 B` | **2 tools / `1,493 B`** | 5 tools / `5,564 B` |
-| **Sửa Atomic 5 file (10 hunks) + verify** | `101.6 ms` *(thủ công, ko atomic)* | **`117.7 ms`** *(atomic + CRLF + diff)* | `141.6 ms` |
-| **Chạy 4 lệnh check song song (3 pass + 1 fail ANSI)** | `1,131.7 ms` *(tuần tự)* | **`361.3 ms`** *(nhanh hơn 3.13×)* | `382.3 ms` |
-| **Tìm kiếm 4 truy vấn hỗn hợp** | `133.7 ms` | **`109.2 ms`** | `71.0 ms` |
-| **Phân tích JSON giữ state RAM** | Có (`12 KB` cap) | **`4.9 ms` → `1.5 ms`** | Không có REPL |
+| Bài test | Bản `v2.1` cũ | Bản `v3.0.0` | **CodeModeAgy `v3.1.0`** | `agy-fast v0.3.4` (Node) |
+|---|---:|---:|---:|---:|
+| **Tool schema nạp mỗi lượt LLM** | 2 / `1,296 B` | 2 / `1,493 B` | **2 / `1,533 B`** | 5 / `5,564 B` |
+| **MCP Cold Start** | `159.1 ms` | `125.2 ms` | **`125.7 ms`** | `220.4 ms` |
+| **Tìm kiếm 4 truy vấn (repo có 600 file `.gitignore`)** | `189.9 ms` *(lọt nhiễu)* | `203.9 ms` | **`133.0 ms`** *(sạch)* | `145.0 ms` *(sạch)* |
+| **Sửa Atomic 5 file (10 hunks) + `verify`** | `101.6 ms` *(ko an toàn)* | `158.3 ms` | **`150.1 ms`** | `185.8 ms` |
+| **Tự cứu lệch thụt lề (indent) + `undo_edits()`** | ❌ Không | ❌ Không | **✅ Có (`8.4 ms`)** | ❌ Không |
+| **Chạy 4 lệnh check song song (3 pass + 1 fail ANSI)** | `1,329.7 ms` | `441.5 ms` | **`424.7 ms`** | `500.6 ms` |
+| **Tổng byte khi in đồng thời 8KB stdout + 8KB stderr** | `16,023 B` *(bị spill)* | `16,023 B` *(bị spill)* | **`8,637 B` (0 spill)** | N/A |
 
 ## 🚀 Cài đặt
 
-### Yêu cầu
-* **Python 3.8+** (không cần cài thêm gói ngoài)
-* Tùy chọn: cài [`ripgrep` (`rg`)](https://github.com/BurntSushi/ripgrep) (`winget install BurntSushi.ripgrep.MSVC`) để tăng tốc tìm kiếm trên repo rất lớn.
+### Cài nhanh 1 lệnh
 
-### Cài nhanh cho Antigravity
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
+```
+
+### Cài thủ công
 
 ```bash
 git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
@@ -58,13 +68,6 @@ python install_antigravity.py --doctor
 ```
 
 Sau đó **khởi động lại Antigravity** (hoặc reload MCP server) và mở phiên chat mới.
-
-### Các lệnh hữu ích
-* **Xem trước cấu hình:** `python install_antigravity.py`
-* **Cài đặt / đồng bộ MCP + rule + hook `SessionStart`:** `python install_antigravity.py --write`
-* **Kiểm tra sức khỏe hệ thống:** `python install_antigravity.py --doctor`
-* **Chạy bộ test đầy đủ:** `python test_client.py`
-* **Gỡ cài đặt (có backup tự động):** `python install_antigravity.py --uninstall`
 
 ## 📄 Giấy phép
 

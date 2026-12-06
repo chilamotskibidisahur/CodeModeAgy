@@ -4,10 +4,10 @@
 
 **Zero-dependency persistent Python REPL & batched accelerator MCP for Google Antigravity — 2 tools, 1.5 KB schema, 0 disk spills.**
 
+[![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#install)
-[![Version 3.0.0](https://img.shields.io/badge/version-3.0.0-2ea44f)](#whats-new-in-v30)
+[![Version 3.1.0](https://img.shields.io/badge/version-3.1.0-2ea44f)](#features)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#features)
-[![MCP Stdio](https://img.shields.io/badge/MCP-stdio%20JSON--RPC%202.0-6e5494)](#install)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
@@ -16,39 +16,52 @@
 
 ---
 
-AI coding agents burn tokens and wall-clock time on serial cloud safety reviews when they search, outline, edit, and run checks one tool call at a time.
+AI coding agents waste tokens and wall-clock time on serial cloud safety reviews when searching, outlining, editing, and running checks one tool call at a time.
 
-**CodeModeAgy** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a fast `SessionStart` workspace snapshot hook. Your agent batches searches, multi-language symbol outlines, atomic multi-file edits + verify, concurrent build/test checks, and stateful RAM analysis into **one call**, while keeping small `<=800`-line reads on Antigravity's locally allowlisted `read_file`.
+**CodeModeAgy `v3.1.0`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, indent-tolerant atomic multi-file edits + undo + verify, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
 
-## ✨ Features
+## ✨ Key Features (`v3.1.0`)
 
-* **Persistent Python REPL (`py_exec` / `py_reset`)**: Keeps variables, imports, and functions across calls; auto-reloads edited local `.py` modules; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
-* **Anti-Spill Output Hygiene**: Automatically strips ANSI escape codes and caps inline output at **`8,800` UTF-8 bytes** (zero disk spills), while saving full output in `_last_out` / `_last_err` for instant `grep_out(...)` filtering.
-* **Atomic Multi-File Edits (`apply_edits`)**: Validates every hunk & overlap in RAM before writing (`0` files touched on error, or `best_effort=True`), enforces `cwd` & `.git` write boundaries, preserves `CRLF/LF` + `UTF-8 BOM`, auto-recovers unique `<=50`-line drifts, returns compact `±2`-line diffs, and runs inline `verify`.
-* **Multi-Language Outlines & Slices (`outline`, `read_slices`)**: Extracts `[startLine, endLine]` maps for up to 40 files — exact Python `ast` + lexical outlines for TS/JS (incl. routes & tests), HTML/Vue/Svelte, CSS/SCSS, Go, Rust, C#/Java/C++, Lua/Luau, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
-* **Concurrent Batched Search (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Up to 20 mixed queries (`text`, `regex`, `glob`, `fuzzy`, strict read-only `git`) in 1 call; auto-uses `ripgrep` (`rg`) when installed with pure-Python fallback.
-* **Concurrent Checks (`run_checks`)**: Runs up to 12 independent build/lint/test commands in parallel, skips PowerShell cold-start for direct safe binaries on Windows, collapses passing checks to 1 line, and head-tail folds failures.
-* **`SessionStart` Snapshot Hook (`session_start.py`)**: Injects a compact `<=1.5 KB` startup snapshot (workspace, hardened git branch/dirty status, detected stack/scripts, shallow tree, and >12 KB rule-file warning) once per session; fails closed to `{}` outside workspaces.
+* **Persistent Python REPL (`py_exec` / `py_reset`)**: Preserves variables, imports, and functions across calls; auto-reloads edited local `.py` modules; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
+* **Shared-Budget Anti-Spill (`<= 8,800 B`)**: Strips ANSI escape codes and enforces a **shared UTF-8 byte budget** across `stdout + stderr + value` so dual-stream outputs never spill to disk, while preserving full raw streams in `_last_out` / `_last_err` for `grep_out(...)`.
+* **Atomic Multi-File Edits + Auto-Indent + Undo (`apply_edits`, `undo_edits`)**:
+  * Validates every hunk & overlap in RAM before touching disk (`0` files modified on error, or `best_effort=True`).
+  * Enforces `cwd` & `.git` write boundaries, preserves `CRLF/LF` + `UTF-8 BOM`, auto-recovers unique `<=50`-line drifts **and uniform indentation shifts**, emits compact `±2`-line diffs, and runs inline `verify`.
+  * Stores bounded pre-edit snapshots in RAM so **`undo_edits()`** reverts multi-file edits (and newly created files) in milliseconds.
+* **`.gitignore`-Aware Batched Search (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Uses `git ls-files -co --exclude-standard` inside Git repos (plus `ripgrep` when installed) to skip ignored build/vendor noise automatically; includes a strict read-only `git()` allowlist.
+* **Multi-Language Outlines & Slices (`outline`, `read_slices`)**: Extracts `[startLine, endLine]` maps for up to 40 files — exact Python `ast` + lexical outlines for TS/JS (routes & tests), Vue/Svelte/HTML, CSS/SCSS, Go, Rust, C#/Java/C++, Lua/Luau, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
+* **Concurrent Checks with Process-Tree Kill (`run_checks`)**: Runs up to 12 independent checks in parallel, bypasses PowerShell cold-start for direct binaries on Windows, kills full process trees (`taskkill /F /T` / `killpg`) on timeout, and head-tail folds failures.
+* **Non-Blocking `SessionStart` Snapshot (`session_start.py`) & Swarm CLI**: Injects a `<=1.5 KB` startup snapshot without hanging on open pipes, and exposes `python cm_helpers.py outline|search|slices|edits|checks` for subagents/swarm workers without MCP.
 
-## 📊 Local Benchmark (155-file Mixed Repo + Git, Windows 11)
+## 📊 4-Way Benchmark (155 Source Files + 600 `.gitignore`d Build Files, Windows 11)
 
-Measured over real MCP stdio JSON-RPC (median of 3 warm runs after warmup):
+Measured over live MCP stdio JSON-RPC (median of 3 warm runs):
 
-| Scenario | Legacy `v2.1` | **CodeModeAgy `v3.0`** | Node 5-tool MCP (`agy-fast`) |
-|---|---:|---:|---:|
-| **Tool schema per LLM turn** | 2 tools / `1,296 B` | **2 tools / `1,493 B`** | 5 tools / `5,564 B` |
-| **Multi-file atomic edit (5 files, 10 hunks) + verify** | `101.6 ms` *(manual, non-atomic)* | **`117.7 ms`** *(atomic + CRLF + diff)* | `141.6 ms` |
-| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,131.7 ms` *(serial)* | **`361.3 ms`** *(3.13× faster)* | `382.3 ms` |
-| **4 mixed search queries** | `133.7 ms` | **`109.2 ms`** | `71.0 ms` |
-| **Stateful JSON analysis (RAM reuse)** | Yes (`12 KB` cap) | **`4.9 ms` → `1.5 ms`** | N/A (stateless) |
+| Benchmark Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.1.0`** | `agy-fast v0.3.4` (Node) |
+|---|---:|---:|---:|---:|
+| **Tool schema per LLM turn** | 2 / `1,296 B` | 2 / `1,493 B` | **2 / `1,533 B`** | 5 / `5,564 B` |
+| **MCP Cold Start** | `159.1 ms` | `125.2 ms` | **`125.7 ms`** | `220.4 ms` |
+| **4-query search (repo w/ 600 gitignored files)** | `189.9 ms` *(leaks noise)* | `203.9 ms` | **`133.0 ms`** *(clean)* | `145.0 ms` *(clean)* |
+| **5-file 10-hunk atomic edit + inline `verify`** | `101.6 ms` *(unsafe)* | `158.3 ms` | **`150.1 ms`** | `185.8 ms` |
+| **Indent-shifted edit auto-recovery + `undo_edits()`** | ❌ No | ❌ No | **✅ Yes (`8.4 ms`)** | ❌ No |
+| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,329.7 ms` | `441.5 ms` | **`424.7 ms`** | `500.6 ms` |
+| **Dual 8KB stdout + 8KB stderr inline bytes** | `16,023 B` *(spills)* | `16,023 B` *(spills)* | **`8,637 B` (0 spill)** | N/A |
 
 ## 🚀 Install
 
-### Requirements
-* **Python 3.8+** (zero external packages required)
-* Optional: [`ripgrep` (`rg`)](https://github.com/BurntSushi/ripgrep) (`winget install BurntSushi.ripgrep.MSVC`) for even faster search on huge repos
+### One-Command Install
 
-### Quick Setup for Antigravity
+**Windows (PowerShell):**
+```powershell
+irm https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.ps1 | iex
+```
+
+**macOS / Linux:**
+```bash
+curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
+```
+
+### Manual Clone & Setup
 
 ```bash
 git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
@@ -57,30 +70,7 @@ python install_antigravity.py --write
 python install_antigravity.py --doctor
 ```
 
-Then **restart Antigravity** (or reload MCP servers) and open a new session.
-
-### Commands
-* **Dry run / print config snippet:** `python install_antigravity.py`
-* **Install / sync MCP + plugin rules + `SessionStart` hook:** `python install_antigravity.py --write`
-* **Health check (live JSON-RPC + hook test):** `python install_antigravity.py --doctor`
-* **Run full test suite:** `python test_client.py`
-* **Uninstall (with automatic backups):** `python install_antigravity.py --uninstall`
-
-### Manual MCP Config
-
-```json
-{
-  "mcpServers": {
-    "code-mode": {
-      "command": "python",
-      "args": ["-u", "/absolute/path/to/CodeModeAgy/server.py"],
-      "tools": {
-        "py_exec": { "eager": true }
-      }
-    }
-  }
-}
-```
+Restart Antigravity (or reload MCP servers) and start a new session.
 
 ## 📄 License
 

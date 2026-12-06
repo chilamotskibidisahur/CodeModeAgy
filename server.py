@@ -1,13 +1,13 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v3.0 — zero-dependency persistent Python REPL over MCP stdio.
+"""CodeModeAgy MCP server v3.1 — zero-dependency persistent Python REPL over MCP stdio.
 
 Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
                auto-reloads edited local .py modules, partial stdout + stack on timeout,
-               ANSI-stripped Smart Overflow <= 8800B -> _last_out/_last_err, preloaded helpers:
-               find_files/grep/fuzzy_files/git/batch_search/outline/read_slices/apply_edits/
-               run_checks/grep_out/read_json/tree/state)
+               ANSI-stripped shared-budget Smart Overflow <= 8800B -> _last_out/_last_err,
+               preloaded helpers: find_files/grep/fuzzy_files/git/batch_search/outline/
+               read_slices/apply_edits/undo_edits/run_checks/grep_out/read_json/tree/state)
   - py_reset : reset one session or all sessions ('*')
 
 Protocol: MCP stdio, JSON-RPC 2.0 (one JSON message per line).
@@ -28,7 +28,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 8
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.0.0"
+SERVER_VERSION = "3.1.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -92,6 +92,9 @@ class Worker:
             self._stderr_tail.clear()
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
+        popen_kw = {}
+        if os.name != "nt":
+            popen_kw["start_new_session"] = True
         self.proc = subprocess.Popen(
             [PYTHON, "-u", WORKER_PATH],
             stdin=subprocess.PIPE,
@@ -102,6 +105,7 @@ class Worker:
             errors="replace",
             cwd=self.last_cwd or os.getcwd(),
             env=env,
+            **popen_kw,
         )
         t = threading.Thread(target=self._drain_stderr, args=(self.proc.stderr,), daemon=True)
         t.start()
@@ -116,7 +120,21 @@ class Worker:
             return
         if proc.poll() is None:
             try:
-                proc.kill()
+                if os.name == "nt":
+                    subprocess.run(
+                        ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                        capture_output=True,
+                        timeout=3,
+                    )
+                else:
+                    import signal
+                    os.killpg(proc.pid, signal.SIGKILL)
+            except Exception:
+                try:
+                    proc.kill()
+                except OSError:
+                    pass
+            try:
                 proc.wait(timeout=2)
             except (OSError, subprocess.TimeoutExpired):
                 pass
@@ -228,9 +246,9 @@ TOOLS = [
         "description": (
             "Run Python code in a PERSISTENT session keeping variables, imports, and functions "
             "(auto-reloads edited local .py modules). Preloaded helpers: find_files, grep, fuzzy_files, "
-            "git (read-only), batch_search, outline, read_slices, apply_edits (atomic multi-file + verify), "
-            "run_checks (concurrent build/lint/test), grep_out, read_json, tree, state. "
-            "ANSI-stripped output caps inline at 8800B (full text saved in _last_out/_last_err)."
+            "git (read-only), batch_search, outline, read_slices, apply_edits (atomic multi-file + auto-indent + verify), "
+            "undo_edits, run_checks (concurrent build/lint/test), grep_out, read_json, tree, state. "
+            "ANSI-stripped shared budget caps inline output at 8800B (full text saved in _last_out/_last_err)."
         ),
         "inputSchema": {
             "type": "object",
@@ -379,11 +397,11 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "Code Mode v3.0: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
+                    "CodeModeAgy v3.1: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
                     "and concurrent checks into one py_exec call (keep 1-2 small <=800-line reads on built-in read_file). "
                     "Preloaded helpers: find_files, grep, fuzzy_files, git (read-only), batch_search, outline, read_slices, "
-                    "apply_edits, run_checks, grep_out, read_json, tree, state. "
-                    "Output strips ANSI and caps inline at 8800B with full text preserved in _last_out/_last_err."
+                    "apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state. "
+                    "Output strips ANSI and enforces a shared 8800B inline cap with full text in _last_out/_last_err."
                 ),
             },
         }

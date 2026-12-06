@@ -88,9 +88,8 @@ def _is_home_or_system_root(path):
 
 def _is_plugin_dir(path):
     n = _norm(path)
-    script_dir = _norm(os.path.dirname(os.path.abspath(__file__)))
     installed_plugin = _norm(os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "code-mode"))
-    return n in (script_dir, installed_plugin)
+    return n == installed_plugin
 
 
 def _collect_workspace_candidates(payload):
@@ -308,10 +307,44 @@ def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
     return text
 
 
+def _read_stdin_nonblocking(max_bytes=65536, timeout_sec=0.20):
+    """Read JSON from stdin fd without hanging if the host leaves the pipe open."""
+    import threading
+
+    chunks = []
+    total = [0]
+    done = threading.Event()
+
+    def _reader():
+        try:
+            while total[0] < max_bytes:
+                buf = os.read(0, min(8192, max_bytes - total[0]))
+                if not buf:
+                    break
+                chunks.append(buf)
+                total[0] += len(buf)
+                joined = b"".join(chunks).strip()
+                if joined.endswith(b"}"):
+                    try:
+                        json.loads(joined.decode("utf-8", errors="replace"))
+                        break
+                    except ValueError:
+                        pass
+        except OSError:
+            pass
+        finally:
+            done.set()
+
+    t = threading.Thread(target=_reader, daemon=True)
+    t.start()
+    done.wait(timeout_sec)
+    return b"".join(chunks).decode("utf-8", errors="replace").strip()
+
+
 def main():
     sys.stdout.reconfigure(encoding="utf-8", newline="\n")
     try:
-        raw = sys.stdin.read(65536).strip()
+        raw = _read_stdin_nonblocking()
         if not raw:
             sys.stdout.write("{}\n")
             return 0
