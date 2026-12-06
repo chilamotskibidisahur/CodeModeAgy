@@ -1,0 +1,13 @@
+{
+  "name": "code-mode",
+  "displayName": "CodeModeAgy",
+  "version": "3.0.0",
+  "author": {
+    "name": "chilamotskibidisahur",
+    "url": "https://github.com/chilamotskibidisahur"
+  },
+  "homepage": "https://github.com/chilamotskibidisahur/CodeModeAgy",
+  "repository": "https://github.com/chilamotskibidisahur/CodeModeAgy",
+  "license": "MIT",
+  "description": "High-speed batched py_exec workflows (search, outlines, atomic multi-file edits, concurrent checks) plus sub-200ms SessionStart workspace snapshot."
+}

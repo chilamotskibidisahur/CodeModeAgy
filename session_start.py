@@ -1,0 +1,333 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""Ultra-fast (<50ms) Antigravity SessionStart workspace snapshot hook for Code Mode v3.0.
+
+Reads hook JSON payload from stdin, resolves the active workspace (ignoring home/system roots
+and plugin install dirs), and emits a compact <=1.5KB startup snapshot:
+  - Workspace path & detected project manifest (package.json, pyproject.toml, Cargo.toml, etc.)
+  - Hardened git branch + dirty count (<=800ms timeout, --no-optional-locks)
+  - Shallow 2-level directory summary
+  - Warning if any workspace rule file exceeds Antigravity's ~12KB truncation limit
+
+Always fails closed to `{}` on missing workspace or any error so startup is never slowed/broken.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+
+MAX_SNAPSHOT_BYTES = 1500
+RULE_FILE_MAX_BYTES = 12000
+SKIP_DIRS = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".mypy_cache",
+    ".pytest_cache",
+    "dist",
+    "build",
+    ".next",
+    ".nuxt",
+    "target",
+    ".cache",
+}
+WORKSPACE_RULE_FILES = ("AGENTS.md", "GEMINI.md", "CLAUDE.md")
+WORKSPACE_RULE_DIRS = (".agents/rules", ".gemini/rules")
+HARDENED_GIT_ARGS = [
+    "--no-optional-locks",
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.quotePath=false",
+    "-c",
+    "diff.external=",
+    "-c",
+    "gpg.program=false",
+    "-c",
+    "core.pager=cat",
+]
+
+
+def _slice_utf8(text, max_bytes):
+    raw = text.encode("utf-8", errors="replace")
+    if len(raw) <= max_bytes:
+        return text
+    cut = raw[:max_bytes]
+    if (raw[max_bytes] & 0xC0) == 0x80:
+        while cut and (cut[-1] & 0xC0) == 0x80:
+            cut = cut[:-1]
+        if cut:
+            cut = cut[:-1]
+    return cut.decode("utf-8", errors="ignore")
+
+
+def _norm(path):
+    try:
+        return os.path.normcase(os.path.realpath(os.path.abspath(path)))
+    except OSError:
+        return os.path.normcase(os.path.abspath(path))
+
+
+def _is_home_or_system_root(path):
+    n = _norm(path)
+    home = _norm(os.path.expanduser("~"))
+    if n == home:
+        return True
+    drive, tail = os.path.splitdrive(n)
+    if tail in ("", "\\", "/"):
+        return True
+    if os.name == "nt":
+        win_dir = _norm(os.environ.get("SystemRoot", r"C:\Windows"))
+        if n == win_dir:
+            return True
+    return False
+
+
+def _is_plugin_dir(path):
+    n = _norm(path)
+    script_dir = _norm(os.path.dirname(os.path.abspath(__file__)))
+    installed_plugin = _norm(os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "code-mode"))
+    return n in (script_dir, installed_plugin)
+
+
+def _collect_workspace_candidates(payload):
+    cands = []
+    if not isinstance(payload, dict):
+        return cands
+    for key in (
+        "workspaceDir",
+        "workspace_dir",
+        "workspaceRoot",
+        "workspace_root",
+        "workspacePath",
+        "workspace_path",
+        "projectDir",
+        "project_dir",
+    ):
+        val = payload.get(key)
+        if isinstance(val, str) and val.strip():
+            cands.append(val.strip())
+    for key in ("workspacePaths", "workspace_paths", "workspaceFolders", "workspace_folders"):
+        vals = payload.get(key)
+        if isinstance(vals, list):
+            for item in vals:
+                if isinstance(item, str) and item.strip():
+                    cands.append(item.strip())
+                elif isinstance(item, dict):
+                    p = item.get("path") or item.get("uri")
+                    if isinstance(p, str) and p.strip():
+                        cands.append(p.strip())
+    return cands
+
+
+def resolve_workspace(payload):
+    explicit = []
+    for raw in _collect_workspace_candidates(payload):
+        p = os.path.expanduser(raw)
+        if p.startswith("file:///"):
+            p = p[8:] if os.name == "nt" else p[7:]
+        if os.path.isabs(p) and os.path.isdir(p):
+            explicit.append(os.path.abspath(p))
+
+    non_home = [p for p in explicit if not _is_home_or_system_root(p)]
+    if non_home:
+        return non_home[0]
+
+    cwd = payload.get("cwd") if isinstance(payload, dict) else None
+    if isinstance(cwd, str) and cwd.strip():
+        p = os.path.abspath(os.path.expanduser(cwd.strip()))
+        if os.path.isdir(p) and not _is_home_or_system_root(p) and not _is_plugin_dir(p):
+            return p
+    return None
+
+
+def _git_summary(ws_dir):
+    if not os.path.exists(os.path.join(ws_dir, ".git")):
+        # Walk up at most 3 parents for monorepo subfolders
+        cur = ws_dir
+        found = False
+        for _ in range(3):
+            parent = os.path.dirname(cur)
+            if parent == cur:
+                break
+            cur = parent
+            if os.path.exists(os.path.join(cur, ".git")):
+                found = True
+                break
+        if not found:
+            return None
+    git_bin = shutil.which("git")
+    if not git_bin:
+        return None
+    try:
+        proc = subprocess.run(
+            [git_bin] + HARDENED_GIT_ARGS + ["status", "--porcelain=v1", "-b"],
+            cwd=ws_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=0.8,
+        )
+        if proc.returncode != 0:
+            return None
+        lines = [ln for ln in proc.stdout.splitlines() if ln.strip()]
+        if not lines:
+            return None
+        branch = lines[0].lstrip("#").strip() if lines[0].startswith("##") else "detached"
+        entries = lines[1:] if lines[0].startswith("##") else lines
+        untracked = sum(1 for e in entries if e.startswith("??"))
+        modified = len(entries) - untracked
+        if not entries:
+            return "Git: %s (clean)" % branch
+        sample = ", ".join(e[3:].strip() for e in entries[:5])
+        more = " (+%d)" % (len(entries) - 5) if len(entries) > 5 else ""
+        return "Git: %s | %d modified, %d untracked [%s%s]" % (branch, modified, untracked, sample, more)
+    except (OSError, subprocess.SubprocessError):
+        return None
+
+
+def _manifest_summary(ws_dir, top_names):
+    parts = []
+    top_set = set(top_names)
+    if "package.json" in top_set:
+        try:
+            pkg = json.load(open(os.path.join(ws_dir, "package.json"), "r", encoding="utf-8-sig"))
+            name = pkg.get("name") or "node-pkg"
+            scripts = list((pkg.get("scripts") or {}).keys())[:6]
+            s_txt = (" scripts=[" + ",".join(scripts) + "]") if scripts else ""
+            parts.append("Node(%s%s)" % (name, s_txt))
+        except Exception:
+            parts.append("package.json")
+    if "pyproject.toml" in top_set:
+        parts.append("Python(pyproject.toml)")
+    elif "requirements.txt" in top_set:
+        parts.append("Python(requirements.txt)")
+    if "Cargo.toml" in top_set:
+        parts.append("Rust(Cargo.toml)")
+    if "go.mod" in top_set:
+        parts.append("Go(go.mod)")
+    if "default.project.json" in top_set:
+        parts.append("Rojo/Roblox(default.project.json)")
+    if any(n.endswith((".sln", ".csproj")) for n in top_names):
+        parts.append(".NET")
+    if "CMakeLists.txt" in top_set:
+        parts.append("CMake")
+    return ("Stack: " + ", ".join(parts)) if parts else None
+
+
+def _shallow_tree(ws_dir, top_entries):
+    items = []
+    for entry in top_entries[:24]:
+        if entry.name in SKIP_DIRS:
+            continue
+        if entry.is_dir(follow_symlinks=False):
+            sub_names = []
+            try:
+                with os.scandir(entry.path) as sub_it:
+                    for se in sorted(sub_it, key=lambda x: x.name.lower()):
+                        if se.name in SKIP_DIRS:
+                            continue
+                        sub_names.append(se.name + ("/" if se.is_dir(follow_symlinks=False) else ""))
+                        if len(sub_names) >= 5:
+                            break
+            except OSError:
+                pass
+            suffix = ("(" + ", ".join(sub_names) + ")") if sub_names else ""
+            items.append(entry.name + "/" + suffix)
+        else:
+            items.append(entry.name)
+    if not items:
+        return None
+    more = " (+%d more)" % (len(top_entries) - 24) if len(top_entries) > 24 else ""
+    return "Tree: " + ", ".join(items) + more
+
+
+def _detect_oversized_rules(ws_dir):
+    oversized = []
+    candidates = list(WORKSPACE_RULE_FILES)
+    for rdir in WORKSPACE_RULE_DIRS:
+        full_dir = os.path.join(ws_dir, rdir)
+        if os.path.isdir(full_dir):
+            try:
+                for name in sorted(os.listdir(full_dir))[:16]:
+                    if name.lower().endswith(".md"):
+                        candidates.append(rdir + "/" + name)
+            except OSError:
+                pass
+    for rel in candidates:
+        fp = os.path.join(ws_dir, rel)
+        try:
+            st = os.stat(fp)
+            if os.path.isfile(fp) and st.st_size > RULE_FILE_MAX_BYTES:
+                oversized.append((rel, st.st_size))
+        except OSError:
+            pass
+    if not oversized:
+        return None
+    oversized.sort(key=lambda x: -x[1])
+    top_rel, top_sz = oversized[0]
+    extra = " (+%d more)" % (len(oversized) - 1) if len(oversized) > 1 else ""
+    return "[code-mode rule-limit] %s is %.1fKB (>12KB cap; tail may be truncated%s — use read_file for tail)" % (
+        top_rel,
+        top_sz / 1024.0,
+        extra,
+    )
+
+
+def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
+    if not ws_dir or not os.path.isdir(ws_dir) or _is_home_or_system_root(ws_dir):
+        return None
+    try:
+        with os.scandir(ws_dir) as it:
+            top_entries = sorted(
+                [e for e in it if e.name not in SKIP_DIRS],
+                key=lambda e: (not e.is_dir(follow_symlinks=False), e.name.lower()),
+            )
+    except OSError:
+        return None
+
+    top_names = [e.name for e in top_entries]
+    sections = [
+        "[code-mode startup snapshot] Workspace: %s" % ws_dir,
+        _git_summary(ws_dir),
+        _manifest_summary(ws_dir, top_names),
+        _shallow_tree(ws_dir, top_entries),
+        _detect_oversized_rules(ws_dir),
+    ]
+    sections = [s for s in sections if s]
+    if len(sections) <= 1:
+        return None
+    text = "\n".join(sections)
+    if len(text.encode("utf-8", errors="replace")) > max_bytes:
+        suffix = "\n... [snapshot capped]"
+        text = _slice_utf8(text, max_bytes - len(suffix.encode("utf-8"))) + suffix
+    return text
+
+
+def main():
+    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
+    try:
+        raw = sys.stdin.read(65536).strip()
+        if not raw:
+            sys.stdout.write("{}\n")
+            return 0
+        payload = json.loads(raw)
+        ws_dir = resolve_workspace(payload)
+        snap = build_snapshot(ws_dir) if ws_dir else None
+        if not snap:
+            sys.stdout.write("{}\n")
+            return 0
+        resp = {"injectSteps": [{"systemMessage": {"systemMessage": snap}}]}
+        sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+        return 0
+    except Exception:
+        sys.stdout.write("{}\n")
+        return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

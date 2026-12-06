@@ -1,0 +1,11 @@
+{
+  "code-mode-snapshot": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "python -u \"./session_start.py\"",
+        "timeout": 5
+      }
+    ]
+  }
+}

@@ -1,0 +1,669 @@
+#!/usr/bin/env python
+# -*- coding: utf-8 -*-
+"""Comprehensive test suite for Code Mode Antigravity v3.0 over MCP stdio JSON-RPC."""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import time
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+SERVER = os.path.join(BASE, "server.py")
+
+
+def main():
+    proc = subprocess.Popen(
+        [sys.executable, "-u", SERVER],
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+    )
+
+    def send_raw(req_id, method, params=None):
+        msg = {"jsonrpc": "2.0", "id": req_id, "method": method}
+        if params is not None:
+            msg["params"] = params
+        proc.stdin.write(json.dumps(msg) + "\n")
+        proc.stdin.flush()
+
+    def recv_raw():
+        line = proc.stdout.readline()
+        if not line:
+            raise RuntimeError("Server did not respond: %s" % proc.stderr.read())
+        return json.loads(line)
+
+    def rpc(req_id, method, params=None):
+        send_raw(req_id, method, params)
+        return recv_raw()
+
+    init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
+    print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
+    assert init["result"]["serverInfo"]["version"] == "3.0.0", init
+
+    tools = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
+    print("tools:", tools)
+    assert tools == ["py_exec", "py_reset"], tools
+
+    # 1. Basic state + hide [value] None
+    r1 = rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "import os\nx = 41\nprint(os.getcwd())", "cwd": BASE}})
+    t1 = r1["result"]["content"][0]["text"]
+    print("py_exec #1:", t1.replace("\n", " | "))
+    assert os.path.normcase(BASE) in os.path.normcase(t1)
+    assert "[value] None" not in t1, "Should hide [value] None: " + t1
+
+    r2 = rpc(4, "tools/call", {"name": "py_exec", "arguments": {"code": "print(x + 1, os.getcwd())"}})
+    t2 = r2["result"]["content"][0]["text"]
+    assert "42" in t2 and os.path.normcase(BASE) in os.path.normcase(t2) and "[value] None" not in t2
+
+    # 2. Value still shown when non-None, capped by max_chars, and broken __repr__ does not crash worker
+    r_val = rpc(5, "tools/call", {"name": "py_exec", "arguments": {"code": "x + 1"}})
+    assert r_val["result"]["isError"] is False and "[value] 42" in r_val["result"]["content"][0]["text"], r_val
+
+    r_val_cap = rpc(51, "tools/call", {"name": "py_exec", "arguments": {"code": "'Z' * 5000", "max_chars": 600}})
+    t_val_cap = r_val_cap["result"]["content"][0]["text"]
+    assert r_val_cap["result"]["isError"] is False and len(t_val_cap) <= 650 and "[value] 'ZZZ" in t_val_cap, len(t_val_cap)
+
+    r_bad_repr = rpc(
+        52,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {"code": "class _BadRepr:\n    def __repr__(self):\n        raise RuntimeError('REPR_BOOM')\n_BadRepr()"},
+        },
+    )
+    t_bad_repr = r_bad_repr["result"]["content"][0]["text"]
+    assert r_bad_repr["result"]["isError"] is True and "REPR_BOOM" in t_bad_repr and "exited unexpectedly" not in t_bad_repr, t_bad_repr
+    # Session default is still alive with x == 41
+    r_after_repr = rpc(53, "tools/call", {"name": "py_exec", "arguments": {"code": "x"}})
+    assert "[value] 41" in r_after_repr["result"]["content"][0]["text"], r_after_repr
+
+    # 3. Built-in helpers: find_files, grep, read_json, tree, state
+    r_help = rpc(
+        6,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": (
+                    "py_files = find_files('*.py')\n"
+                    "hits = grep('SERVER_VERSION', glob='server.py')\n"
+                    "pj = read_json('plugin/plugin.json')\n"
+                    "tr = tree('.', max_depth=2)\n"
+                    "st = state()\n"
+                    "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
+                    "assert any('3.0.0' in h[2] for h in hits), hits\n"
+                    "assert isinstance(pj, dict) and 'name' in pj, pj\n"
+                    "assert 'plugin/' in tr, tr\n"
+                    "assert 'Session RAM:' in st and 'py_files' in st, st\n"
+                    "print('HELPERS_OK', len(py_files), len(hits))"
+                )
+            },
+        },
+    )
+    t_help = r_help["result"]["content"][0]["text"]
+    print("helpers:", t_help)
+    assert r_help["result"]["isError"] is False and "HELPERS_OK" in t_help, t_help
+
+    # 4. Smart Overflow -> saved in _last_out
+    r_ov = rpc(
+        7,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": "print('\\n'.join(f'L{i:04d}_' + 'x'*50 for i in range(600)))",
+                "max_chars": 4000,
+            },
+        },
+    )
+    t_ov = r_ov["result"]["content"][0]["text"]
+    print("overflow len:", len(t_ov))
+    assert r_ov["result"]["isError"] is False, t_ov[:300]
+    assert "[overflow:" in t_ov and "_last_out" in t_ov and "L0599_" in t_ov, t_ov[-200:]
+
+    r_ov2 = rpc(
+        8,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": (
+                    "lines = _last_out.splitlines()\n"
+                    "gh = grep_out(r'^L030[0-2]_')\n"
+                    "assert len(gh) == 3 and gh[0][0] == 301 and gh[0][1].startswith('L0300_'), gh\n"
+                    "print(len(lines), lines[300][:10], len(gh))"
+                )
+            },
+        },
+    )
+    t_ov2 = r_ov2["result"]["content"][0]["text"]
+    print("_last_out + grep_out:", t_ov2)
+    assert "600 L0300_xxxx 3" in t_ov2, t_ov2
+
+    # 4b. Stderr respects max_chars and saves full stderr into _last_err
+    r_err_ov = rpc(
+        81,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": "import sys\nsys.stderr.write('\\n'.join(f'E{i:04d}_' + 'y'*50 for i in range(600)) + '\\n')",
+                "max_chars": 2500,
+            },
+        },
+    )
+    t_err_ov = r_err_ov["result"]["content"][0]["text"]
+    print("stderr overflow len:", len(t_err_ov))
+    assert r_err_ov["result"]["isError"] is False, t_err_ov[:300]
+    assert len(t_err_ov) < 3500, f"Expected stderr output capped near max_chars=2500, got {len(t_err_ov)}"
+    assert "_last_err" in t_err_ov and "E0000_" in t_err_ov and "E0599_" in t_err_ov, t_err_ov[-300:]
+
+    r_err_ov2 = rpc(
+        82,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": (
+                    "eh = grep_out(r'^E0450_', source=_last_err)\n"
+                    "print(len(_last_err.splitlines()), eh[0][0], eh[0][1][:10])"
+                )
+            },
+        },
+    )
+    t_err_ov2 = r_err_ov2["result"]["content"][0]["text"]
+    print("_last_err + grep_out:", t_err_ov2)
+    assert "600 451 E0450_yyyy" in t_err_ov2, t_err_ov2
+
+    # 4c. Auto-reload modified local .py modules (both module attr and direct from-import binding,
+    #     preserving user class instances and tracking modules even if initial call raised)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        mod_path = os.path.join(tmpdir, "live_calc_mod.py")
+        with open(mod_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "class Box:\n"
+                "    def __init__(self, v):\n"
+                "        self.v = v\n"
+                "box = 'MODULE_LEVEL_SHADOW'\n"
+                "def compute():\n"
+                "    return 10\n"
+            )
+        r_m1 = rpc(
+            83,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "reload_sess",
+                    "cwd": tmpdir,
+                    "code": (
+                        "import json, os, sys\n"
+                        "if '.' not in sys.path: sys.path.insert(0, '.')\n"
+                        "import live_calc_mod\n"
+                        "from live_calc_mod import compute, Box\n"
+                        "box = Box(777)\n"
+                        "print(live_calc_mod.compute(), compute(), box.v)"
+                    ),
+                },
+            },
+        )
+        t_m1 = r_m1["result"]["content"][0]["text"]
+        assert t_m1 == "10 10 777", t_m1
+
+        # Rewrite file with bumped mtime: compute() -> 99, while user's `box` instance MUST stay Box(777)
+        with open(mod_path, "w", encoding="utf-8") as fh:
+            fh.write(
+                "class Box:\n"
+                "    def __init__(self, v):\n"
+                "        self.v = v\n"
+                "box = 'MODULE_LEVEL_SHADOW'\n"
+                "def compute():\n"
+                "    return 99\n"
+            )
+        st = os.stat(mod_path)
+        os.utime(mod_path, (st.st_atime, st.st_mtime + 2.0))
+
+        r_m2 = rpc(
+            84,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "reload_sess",
+                    "code": "print(live_calc_mod.compute(), compute(), getattr(box, 'v', 'CLOBBERED'))",
+                },
+            },
+        )
+        t_m2 = r_m2["result"]["content"][0]["text"]
+        print("auto-reload:", t_m2.replace("\n", " | "))
+        assert "[reloaded] live_calc_mod" in t_m2 and "json" not in t_m2 and "99 99 777" in t_m2, t_m2
+
+        # Unchanged call afterwards does NOT emit redundant [reloaded] banner
+        r_m3 = rpc(
+            85,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "reload_sess",
+                    "code": "print(compute())",
+                },
+            },
+        )
+        assert r_m3["result"]["content"][0]["text"] == "99", r_m3
+
+        # Module imported in a call that raises RuntimeError is STILL tracked for auto-reload on next edit
+        err_mod_path = os.path.join(tmpdir, "buggy_first_mod.py")
+        with open(err_mod_path, "w", encoding="utf-8") as fh:
+            fh.write("def run_task():\n    raise ValueError('INITIAL_BUG')\n")
+        r_bf1 = rpc(
+            851,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {"session": "reload_sess", "code": "import buggy_first_mod\nbuggy_first_mod.run_task()"},
+            },
+        )
+        assert r_bf1["result"]["isError"] is True and "INITIAL_BUG" in r_bf1["result"]["content"][0]["text"], r_bf1
+
+        with open(err_mod_path, "w", encoding="utf-8") as fh:
+            fh.write("def run_task():\n    return 'BUG_FIXED_OK'\n")
+        st_b = os.stat(err_mod_path)
+        os.utime(err_mod_path, (st_b.st_atime, st_b.st_mtime + 2.0))
+        r_bf2 = rpc(
+            852,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {"session": "reload_sess", "code": "print(buggy_first_mod.run_task())"},
+            },
+        )
+        t_bf2 = r_bf2["result"]["content"][0]["text"]
+        assert r_bf2["result"]["isError"] is False and "[reloaded] buggy_first_mod" in t_bf2 and "BUG_FIXED_OK" in t_bf2, t_bf2
+
+        # Broken edit surfaces SyntaxError, then subsequent fix reloads cleanly
+        with open(mod_path, "w", encoding="utf-8") as fh:
+            fh.write("def compute(:\n")
+        st = os.stat(mod_path)
+        os.utime(mod_path, (st.st_atime, st.st_mtime + 4.0))
+        r_m_err = rpc(86, "tools/call", {"name": "py_exec", "arguments": {"session": "reload_sess", "code": "print(compute())"}})
+        assert r_m_err["result"]["isError"] is True and "SyntaxError" in r_m_err["result"]["content"][0]["text"], r_m_err
+
+        with open(mod_path, "w", encoding="utf-8") as fh:
+            fh.write("def compute():\n    return 123\n")
+        st = os.stat(mod_path)
+        os.utime(mod_path, (st.st_atime, st.st_mtime + 6.0))
+        r_m_fix = rpc(87, "tools/call", {"name": "py_exec", "arguments": {"session": "reload_sess", "code": "print(compute())"}})
+        assert r_m_fix["result"]["isError"] is False and "123" in r_m_fix["result"]["content"][0]["text"], r_m_fix
+
+        # Release worker cwd handle on tmpdir before Windows removes TemporaryDirectory
+        rpc(88, "tools/call", {"name": "py_reset", "arguments": {"session": "reload_sess"}})
+
+    # 5. Parallel named sessions + isolation
+    t0 = time.perf_counter()
+    send_raw(9, "tools/call", {"name": "py_exec", "arguments": {"session": "alpha", "code": "import time; tag='A'; time.sleep(0.45); print(tag)"}})
+    send_raw(10, "tools/call", {"name": "py_exec", "arguments": {"session": "beta", "code": "import time; tag='B'; time.sleep(0.45); print(tag)"}})
+    res_a = recv_raw()
+    res_b = recv_raw()
+    elapsed = time.perf_counter() - t0
+    by_id = {res_a["id"]: res_a, res_b["id"]: res_b}
+    print(f"parallel sessions elapsed: {elapsed:.2f}s | alpha={by_id[9]['result']['content'][0]['text']} | beta={by_id[10]['result']['content'][0]['text']}")
+    assert by_id[9]["result"]["content"][0]["text"] == "A"
+    assert by_id[10]["result"]["content"][0]["text"] == "B"
+    assert elapsed < 0.85, f"Expected parallel execution < 0.85s, got {elapsed:.2f}s"
+
+    # Verify isolation between alpha and beta
+    r_iso = rpc(11, "tools/call", {"name": "py_exec", "arguments": {"session": "alpha", "code": "print(tag, 'x' in globals())"}})
+    assert r_iso["result"]["content"][0]["text"] == "A False", r_iso
+
+    # 6. Worker crash captures real stderr
+    r_crash = rpc(
+        12,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {"session": "beta", "code": "import os; os.write(2, b'FATAL_NATIVE_BOOM\\n'); os._exit(2)"},
+        },
+    )
+    t_crash = r_crash["result"]["content"][0]["text"]
+    print("crash stderr capture:", t_crash.replace("\n", " | "))
+    assert r_crash["result"]["isError"] is True and "FATAL_NATIVE_BOOM" in t_crash, t_crash
+
+    # 7. Error handling & bad cwd & timeout
+    r_bad = rpc(13, "tools/call", {"name": "py_exec", "arguments": {"code": "1", "cwd": os.path.join(BASE, "_no_such_dir_")}})
+    assert r_bad["result"]["isError"] is True
+
+    r_to = rpc(
+        14,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "session": "beta",
+                "code": (
+                    "import sys, time\n"
+                    "def hung_spot():\n"
+                    "    time.sleep(5)\n"
+                    "print('\\n'.join(f'TO_{i:04d}_' + 'w'*40 for i in range(120)))\n"
+                    "print('STEP_1_DONE')\n"
+                    "sys.stdout.write('STEP_2_UNFLUSHED')\n"
+                    "sys.stderr.write('PARTIAL_ERR_UNFLUSHED')\n"
+                    "hung_spot()\n"
+                ),
+                "max_chars": 2000,
+                "timeout": 1.2,
+            },
+        },
+    )
+    t_to = r_to["result"]["content"][0]["text"]
+    print("timeout partial+stack len:", len(t_to))
+    assert r_to["result"]["isError"] is True and "Timed out after 1.2s" in t_to, t_to
+    assert "TO_0000_" in t_to and "STEP_1_DONE" in t_to and "STEP_2_UNFLUSHED" in t_to and "PARTIAL_ERR_UNFLUSHED" in t_to, t_to
+    assert "truncated on timeout" in t_to and "hung_spot" in t_to and "_last_out" not in t_to, t_to
+
+    # Verify session beta recovers cleanly right after timeout, and CPU spin-loops also capture partial stdout + stack
+    r_to_rec = rpc(141, "tools/call", {"name": "py_exec", "arguments": {"session": "beta", "code": "print('RECOVERED_OK')"}})
+    assert r_to_rec["result"]["isError"] is False and r_to_rec["result"]["content"][0]["text"] == "RECOVERED_OK", r_to_rec
+
+    r_cpu = rpc(
+        142,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "session": "beta",
+                "code": (
+                    "def spin_forever():\n"
+                    "    n = 0\n"
+                    "    while True:\n"
+                    "        n += 1\n"
+                    "print('CPU_SPIN_STARTED')\n"
+                    "spin_forever()\n"
+                ),
+                "timeout": 1,
+            },
+        },
+    )
+    t_cpu = r_cpu["result"]["content"][0]["text"]
+    assert r_cpu["result"]["isError"] is True and "CPU_SPIN_STARTED" in t_cpu and "spin_forever" in t_cpu, t_cpu
+
+    # 8. Reset single session vs all sessions
+    r_rst1 = rpc(15, "tools/call", {"name": "py_reset", "arguments": {"session": "alpha"}})
+    assert "alpha" in r_rst1["result"]["content"][0]["text"]
+    r_chk = rpc(16, "tools/call", {"name": "py_exec", "arguments": {"session": "alpha", "code": "print('tag' in globals())"}})
+    assert r_chk["result"]["content"][0]["text"] == "False"
+
+    r_rst_all = rpc(17, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+    assert "All" in r_rst_all["result"]["content"][0]["text"]
+    r_chk_def = rpc(18, "tools/call", {"name": "py_exec", "arguments": {"code": "print('x' in globals())"}})
+    assert r_chk_def["result"]["content"][0]["text"] == "False"
+
+    # 9. v3.0: ANSI stripping + UTF-8 byte-safe 8800B default cap
+    r_ansi = rpc(
+        19,
+        "tools/call",
+        {
+            "name": "py_exec",
+            "arguments": {
+                "code": (
+                    "print('\\x1b[31mRED_ERR\\x1b[0m and \\x1b[32mGREEN_OK\\x1b[0m')\n"
+                    "print('Tiếng Việt có dấu ' * 400)\n"
+                )
+            },
+        },
+    )
+    t_ansi = r_ansi["result"]["content"][0]["text"]
+    assert r_ansi["result"]["isError"] is False, t_ansi
+    assert "\x1b" not in t_ansi and "RED_ERR and GREEN_OK" in t_ansi, t_ansi[:200]
+    assert len(t_ansi.encode("utf-8")) <= 9200 and "[overflow:" in t_ansi, len(t_ansi.encode("utf-8"))
+
+    # 10. v3.0: Search suite (glob alternation, mtime sort, grep modes, fuzzy_files, batch_search, read-only git guard)
+    with tempfile.TemporaryDirectory() as tmpdir:
+        os.makedirs(os.path.join(tmpdir, "src"), exist_ok=True)
+        os.makedirs(os.path.join(tmpdir, ".git"), exist_ok=True)
+        p_a = os.path.join(tmpdir, "src", "alpha_service.py")
+        p_b = os.path.join(tmpdir, "src", "beta_routes.ts")
+        p_c = os.path.join(tmpdir, "src", "game_loop.luau")
+        p_md = os.path.join(tmpdir, "README.md")
+        p_json = os.path.join(tmpdir, "package.json")
+        with open(p_a, "w", encoding="utf-8") as fh:
+            fh.write(
+                "MAX_RETRY = 3\n\n"
+                "class AlphaService:\n"
+                "    def run(self):\n"
+                "        return 'TOKEN_XYZ'\n\n"
+                "def helper_fn():\n"
+                "    return 1\n"
+            )
+        with open(p_b, "w", encoding="utf-8") as fh:
+            fh.write(
+                "export interface UserCfg { id: string }\n"
+                "export async function fetchUser(id: string) {\n"
+                "  return 'TOKEN_XYZ';\n"
+                "}\n"
+                "app.get('/health', (req, res) => {\n"
+                "  res.send('ok');\n"
+                "});\n"
+                "describe('users', () => {\n"
+                "  it('loads', () => {});\n"
+                "});\n"
+            )
+        with open(p_c, "w", encoding="utf-8") as fh:
+            fh.write(
+                "local function tick(dt)\n"
+                "  return dt * 2\n"
+                "end\n"
+            )
+        with open(p_md, "w", encoding="utf-8") as fh:
+            fh.write("# Intro\nHello\n## Usage\nRun it\n")
+        with open(p_json, "w", encoding="utf-8") as fh:
+            fh.write('{\n  "name": "demo-app",\n  "scripts": {"test": "echo ok"}\n}\n')
+        # Make p_b newest
+        st_b = os.stat(p_b)
+        os.utime(p_b, (st_b.st_atime, st_b.st_mtime + 10.0))
+
+        r_v3_search = rpc(
+            20,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "cwd": tmpdir,
+                    "code": (
+                        "ff = find_files('*.py|*.ts', sort_by='mtime')\n"
+                        "assert ff[0].endswith('beta_routes.ts') and len(ff) == 2, ff\n"
+                        "fz = fuzzy_files('betaroute')\n"
+                        "assert fz and fz[0].endswith('beta_routes.ts'), fz\n"
+                        "gf = grep('TOKEN_XYZ', output_mode='files_with_matches')\n"
+                        "assert len(gf) == 2, gf\n"
+                        "gc = grep('TOKEN_XYZ', file_type='py', output_mode='count')\n"
+                        "assert len(gc) == 1 and gc[0][1] == 1, gc\n"
+                        "bs = batch_search([\n"
+                        "  {'type': 'text', 'pattern': 'TOKEN_XYZ', 'output_mode': 'count'},\n"
+                        "  {'type': 'fuzzy', 'pattern': 'alpha'},\n"
+                        "  {'type': 'glob', 'pattern': '*.luau'},\n"
+                        "])\n"
+                        "assert 'alpha_service.py' in bs and 'game_loop.luau' in bs, bs\n"
+                        "print('SEARCH_SUITE_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_v3_search["result"]["isError"] is False and "SEARCH_SUITE_OK" in r_v3_search["result"]["content"][0]["text"], r_v3_search
+
+        # 11. v3.0: Read-only git security guard rejects mutating/dangerous commands
+        r_git_guard = rpc(
+            21,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "bad_cmds = [\n"
+                        "  ('commit', '-m', 'evil'),\n"
+                        "  ('branch', '-D', 'main'),\n"
+                        "  ('branch', 'new_branch'),\n"
+                        "  ('remote', 'add', 'x', 'y'),\n"
+                        "  ('-c', 'core.pager=calc', 'status'),\n"
+                        "  ('diff', '--ext-diff'),\n"
+                        "]\n"
+                        "for c in bad_cmds:\n"
+                        "    try:\n"
+                        "        git(*c)\n"
+                        "        raise AssertionError(f'Should block {c}')\n"
+                        "    except ValueError:\n"
+                        "        pass\n"
+                        "print('GIT_GUARD_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_git_guard["result"]["isError"] is False and "GIT_GUARD_OK" in r_git_guard["result"]["content"][0]["text"], r_git_guard
+
+        # 12. v3.0: outline() & read_slices() across Python, TS, Luau, MD, JSON
+        r_out = rpc(
+            22,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "ol = outline(['src/alpha_service.py', 'src/beta_routes.ts', 'src/game_loop.luau', 'README.md', 'package.json'])\n"
+                        "assert 'class AlphaService' in ol and 'def run()' in ol and 'const MAX_RETRY' in ol, ol\n"
+                        "assert 'interface UserCfg' in ol and 'fn fetchUser' in ol and 'route get' in ol and 'test describe' in ol, ol\n"
+                        "assert 'fn tick()' in ol and '# Intro' in ol and '\"scripts\"' in ol, ol\n"
+                        "sl = read_slices([{'path': 'src/alpha_service.py', 'ranges': [(3, 5)]}, ('README.md', 1, 2)])\n"
+                        "assert '3: class AlphaService:' in sl and '1: # Intro' in sl, sl\n"
+                        "print('OUTLINE_SLICES_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_out["result"]["isError"] is False and "OUTLINE_SLICES_OK" in r_out["result"]["content"][0]["text"], r_out
+
+        # 13. v3.0: apply_edits() — CRLF/BOM preservation, drift auto-recovery, atomic rollback,
+        #     best_effort, workspace boundary & .git block, create/dry_run/verify
+        crlf_bom_path = os.path.join(tmpdir, "win_bom.txt")
+        with open(crlf_bom_path, "wb") as fh:
+            fh.write(b"\xef\xbb\xbfline1\r\nline2\r\nline3\r\nline4\r\nTARGET_LINE\r\nline6\r\n")
+
+        r_edits = rpc(
+            23,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "# 13a: Atomic rollback (1 valid + 1 missing target -> 0 files modified)\n"
+                        "res_abort = apply_edits([\n"
+                        "  {'path': 'win_bom.txt', 'hunks': [{'target': 'TARGET_LINE', 'replacement': 'CHANGED'}]},\n"
+                        "  {'path': 'README.md', 'hunks': [{'target': 'NON_EXISTENT_BLOCK', 'replacement': 'X'}]},\n"
+                        "])\n"
+                        "assert not res_abort.ok and len(res_abort.applied) == 0, res_abort\n"
+                        "assert b'TARGET_LINE' in open('win_bom.txt', 'rb').read()\n"
+                        "\n"
+                        "# 13b: Workspace escape and .git write blocked\n"
+                        "res_esc = apply_edits([{'path': '../outside_escape.txt', 'create': 'nope'}])\n"
+                        "assert not res_esc.ok and 'Blocked write outside' in res_esc, res_esc\n"
+                        "res_git = apply_edits([{'path': '.git/config', 'create': 'nope', 'overwrite': True}])\n"
+                        "assert not res_git.ok and '.git' in res_git, res_git\n"
+                        "\n"
+                        "# 13c: Drift auto-recovery + CRLF/BOM fidelity + create + inline verify\n"
+                        "res_ok = apply_edits([\n"
+                        "  {'path': 'win_bom.txt', 'hunks': [{'target': 'TARGET_LINE', 'replacement': 'UPDATED_LINE', 'start_line': 1, 'end_line': 2}]},\n"
+                        "  {'path': 'src/new_file.py', 'create': 'VALUE = 123\\n'},\n"
+                        "], diff=True, verify='python -c \"import src.new_file as m; assert m.VALUE == 123; print(123)\"')\n"
+                        "assert res_ok.ok and res_ok.verify_ok is True and 'drifted' in res_ok, res_ok\n"
+                        "raw_after = open('win_bom.txt', 'rb').read()\n"
+                        "assert raw_after.startswith(b'\\xef\\xbb\\xbf') and b'UPDATED_LINE\\r\\n' in raw_after, raw_after\n"
+                        "\n"
+                        "# 13d: best_effort commits valid file and reports closest-line hint for failed file\n"
+                        "res_be = apply_edits([\n"
+                        "  {'path': 'src/new_file.py', 'hunks': [{'target': 'VALUE = 123', 'replacement': 'VALUE = 456'}]},\n"
+                        "  {'path': 'README.md', 'hunks': [{'target': '# IntrX', 'replacement': '# Fixed'}]},\n"
+                        "], best_effort=True)\n"
+                        "assert not res_be.ok and 'src/new_file.py' in res_be.applied and 'Closest match' in res_be, res_be\n"
+                        "assert 'VALUE = 456' in open('src/new_file.py').read()\n"
+                        "print('APPLY_EDITS_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_edits["result"]["isError"] is False and "APPLY_EDITS_OK" in r_edits["result"]["content"][0]["text"], r_edits
+
+        # 14. v3.0: run_checks() concurrent + compact pass + head-tail fail + ANSI strip
+        r_chk_cmd = rpc(
+            24,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "import time\n"
+                        "t0 = time.perf_counter()\n"
+                        "cr = run_checks([\n"
+                        "  {'name': 'sleep_ok_1', 'cmd': 'python -c \"import time; time.sleep(0.35); print(1)\"'},\n"
+                        "  {'name': 'sleep_ok_2', 'cmd': 'python -c \"import time; time.sleep(0.35); print(2)\"'},\n"
+                        "  {'name': 'fail_ansi', 'cmd': 'python -c \"import sys; print(\\\\\"\\\\x1b[31mFAIL_HEAD\\\\x1b[0m\\\\\"); sys.exit(2)\"'},\n"
+                        "], concurrency=3)\n"
+                        "dt = time.perf_counter() - t0\n"
+                        "assert (not cr.ok) and cr.passed == 2 and cr.failed == 1, cr\n"
+                        "assert dt < 2.5 and '[PASS' in cr and '[FAIL exit=2' in cr and 'FAIL_HEAD' in cr and '\\x1b' not in cr, (dt, cr)\n"
+                        "assert len(_checks_last) == 3\n"
+                        "print('RUN_CHECKS_OK', round(dt, 2))\n"
+                    ),
+                },
+            },
+        )
+        assert r_chk_cmd["result"]["isError"] is False and "RUN_CHECKS_OK" in r_chk_cmd["result"]["content"][0]["text"], r_chk_cmd
+
+        # 15. v3.0: session_start.py hook (workspace snapshot + oversized rule warning + home root skip)
+        with open(os.path.join(tmpdir, "AGENTS.md"), "w", encoding="utf-8") as fh:
+            fh.write("# Huge rules\n" + ("rule line\n" * 1500))
+        ss_script = os.path.join(BASE, "session_start.py")
+        hp1 = subprocess.run(
+            [sys.executable, "-u", ss_script],
+            input=json.dumps({"workspaceDir": tmpdir}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=5,
+        )
+        assert hp1.returncode == 0, hp1.stderr
+        h1_json = json.loads(hp1.stdout.strip())
+        snap_msg = h1_json["injectSteps"][0]["systemMessage"]["systemMessage"]
+        assert "[code-mode startup snapshot]" in snap_msg and "Node(demo-app" in snap_msg, snap_msg
+        assert "[code-mode rule-limit]" in snap_msg and "AGENTS.md" in snap_msg, snap_msg
+        assert len(snap_msg.encode("utf-8")) <= 1500, len(snap_msg.encode("utf-8"))
+
+        # Home dir must emit {} (skip scanning user home!)
+        hp_home = subprocess.run(
+            [sys.executable, "-u", ss_script],
+            input=json.dumps({"cwd": os.path.expanduser("~")}),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=5,
+        )
+        assert hp_home.returncode == 0 and hp_home.stdout.strip() == "{}", hp_home.stdout
+
+        # Release worker cwd handle before TemporaryDirectory cleanup on Windows
+        rpc(25, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
+
+    proc.stdin.close()
+    proc.wait(timeout=10)
+    print("server exit:", proc.returncode)
+    assert proc.returncode == 0
+    print("ALL V3.0 CHECKS PASSED")
+
+
+if __name__ == "__main__":
+    main()
