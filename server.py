@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v3.1 — zero-dependency persistent Python REPL over MCP stdio.
+"""CodeModeAgy MCP server v1.0.0 — zero-dependency split-privilege MCP & persistent Python REPL.
 
 Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
@@ -34,7 +34,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.4.0"
+SERVER_VERSION = "1.0.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
@@ -370,9 +370,9 @@ CM_READ_TOOL = {
             "patterns": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Queries (prefix text:|glob:|fuzzy:|git:|regex:).",
+                "description": "Queries (prefix files:|count:|text:|glob:|fuzzy:|git:|regex:).",
             },
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "File paths or globs."},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "Dirs, file paths, or globs."},
             "ranges": {"type": "array", "items": {"type": "string"}, "description": "Slices e.g. ['a.py:1-40']."},
             "rev": {"type": "string", "description": "Git rev (HEAD)."},
             "staged": {"type": "boolean"},
@@ -548,25 +548,43 @@ def do_py_reset(args):
     return text_result("Python session '%s' reset." % session)
 
 
-def _parse_cm_read_query(raw_item, glob_filter=None):
+def _parse_cm_read_query(raw_item, glob_filter=None, search_root=None):
     if isinstance(raw_item, dict):
         q = dict(raw_item)
         if glob_filter and "glob" not in q and q.get("type", "regex") in ("text", "regex"):
             q["glob"] = glob_filter
+        if search_root and "path" not in q and "root" not in q:
+            q["path"] = search_root
         return q
     s = str(raw_item or "").strip()
     if not s:
         return None
     qtype = "regex"
+    output_mode = None
     pat = s
-    for prefix in ("text:", "regex:", "glob:", "fuzzy:", "git:"):
-        if s.lower().startswith(prefix):
-            qtype = prefix[:-1]
-            pat = s[len(prefix) :].strip()
-            break
+    low = s.lower()
+    if low.startswith("files_text:"):
+        qtype, output_mode, pat = "text", "files_with_matches", s[11:].strip()
+    elif low.startswith("files:"):
+        qtype, output_mode, pat = "regex", "files_with_matches", s[6:].strip()
+    elif low.startswith("count_text:"):
+        qtype, output_mode, pat = "text", "count", s[11:].strip()
+    elif low.startswith("count:"):
+        qtype, output_mode, pat = "regex", "count", s[6:].strip()
+    else:
+        for prefix in ("text:", "regex:", "glob:", "fuzzy:", "git:"):
+            if low.startswith(prefix):
+                qtype = prefix[:-1]
+                pat = s[len(prefix) :].strip()
+                break
     q = {"type": qtype, "pattern": pat}
+    if output_mode:
+        q["output_mode"] = output_mode
+        q["limit"] = 200
     if glob_filter and qtype in ("text", "regex"):
         q["glob"] = glob_filter
+    if search_root and qtype in ("text", "regex", "glob", "fuzzy"):
+        q["path"] = search_root
     return q
 
 
@@ -592,12 +610,28 @@ def do_cm_read(args):
 
     try:
         if op == "search":
-            glob_filter = "|".join(str(p) for p in paths) if paths else None
+            # Separate real directories/files in `paths` (e.g. ["src"]) from wildcard globs (e.g. ["*.luau"])
+            glob_parts = []
+            dir_roots = []
+            for p_item in paths:
+                ps = str(p_item).strip()
+                if not ps:
+                    continue
+                if any(ch in ps for ch in ("*", "?", "[", "{", "|")):
+                    glob_parts.append(ps)
+                else:
+                    cand = ps if os.path.isabs(ps) else os.path.join(work_dir, ps)
+                    if os.path.exists(cand):
+                        dir_roots.append(cand)
+                    else:
+                        glob_parts.append(ps)
+            glob_filter = "|".join(glob_parts) if glob_parts else None
+            search_root = dir_roots[0] if len(dir_roots) == 1 else None
             queries = []
             raw_pats = args.get("patterns")
             if isinstance(raw_pats, list) and raw_pats:
                 for item in raw_pats:
-                    q = _parse_cm_read_query(item, glob_filter=glob_filter)
+                    q = _parse_cm_read_query(item, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
             raw_pat = args.get("pattern")
@@ -611,15 +645,15 @@ def do_cm_read(args):
                         parsed_json = None
                 if isinstance(parsed_json, list):
                     for item in parsed_json:
-                        q = _parse_cm_read_query(item, glob_filter=glob_filter)
+                        q = _parse_cm_read_query(item, glob_filter=glob_filter, search_root=search_root)
                         if q:
                             queries.append(q)
                 elif isinstance(parsed_json, dict):
-                    q = _parse_cm_read_query(parsed_json, glob_filter=glob_filter)
+                    q = _parse_cm_read_query(parsed_json, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
                 else:
-                    q = _parse_cm_read_query(stripped, glob_filter=glob_filter)
+                    q = _parse_cm_read_query(stripped, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
             if not queries:
@@ -713,7 +747,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v3.4.0 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
+                    "CodeModeAgy v1.0.0 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
                     % SERVER_MODE

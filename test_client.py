@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.4.0 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v1.0.0 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.4.0", init
+    assert init["result"]["serverInfo"]["version"] == "1.0.0", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -100,7 +100,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.4.0' in h[2] for h in hits), hits\n"
+                    "assert any('1.0.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -541,9 +541,9 @@ def main():
                     "session": "v3test",
                     "code": (
                         "ol = outline(['src/alpha_service.py', 'src/beta_routes.ts', 'src/game_loop.luau', 'README.md', 'package.json'])\n"
-                        "assert 'class AlphaService' in ol and 'def run()' in ol and 'const MAX_RETRY' in ol, ol\n"
+                        "assert 'class AlphaService' in ol and 'def run(self)' in ol and 'const MAX_RETRY' in ol, ol\n"
                         "assert 'interface UserCfg' in ol and 'fn fetchUser' in ol and 'route get' in ol and 'test describe' in ol, ol\n"
-                        "assert 'fn tick()' in ol and '# Intro' in ol and '\"scripts\"' in ol, ol\n"
+                        "assert 'fn tick(dt)' in ol and '# Intro' in ol and '\"scripts\"' in ol, ol\n"
                         "sl = read_slices([{'path': 'src/alpha_service.py', 'ranges': [(3, 5)]}, ('README.md', 1, 2)])\n"
                         "assert '3: class AlphaService:' in sl and '1: # Intro' in sl, sl\n"
                         "print('OUTLINE_SLICES_OK')\n"
@@ -1240,14 +1240,49 @@ def main():
         assert "--readonly" not in c_sp["mcpServers"]["code-mode"]["args"], c_sp
         print("installer --readonly/--split persistence & doctor: OK")
 
+        # 37. v1.0.0: Top dirs + per-dir counts in mega-diff, full Python/Luau outline signatures, and cm_read files:/count:/dir-paths
+        mega_dir = os.path.join(tmpdir, "megarepo")
+        os.makedirs(os.path.join(mega_dir, "src", "core"), exist_ok=True)
+        os.makedirs(os.path.join(mega_dir, "src", "ui"), exist_ok=True)
+        os.makedirs(os.path.join(mega_dir, "docs"), exist_ok=True)
+        for gcmd in (["git", "init"], ["git", "config", "user.name", "T"], ["git", "config", "user.email", "t@e.c"]):
+            subprocess.run(gcmd, cwd=mega_dir, capture_output=True, check=True)
+        for k in range(20):
+            open(os.path.join(mega_dir, "src", "core", "c_%02d.luau" % k), "w", encoding="utf-8").write("local function run_%02d(rig: Model, speed: number)\n  return speed\nend\n" % k)
+        for k in range(10):
+            open(os.path.join(mega_dir, "src", "ui", "u_%02d.py" % k), "w", encoding="utf-8").write("def render_%02d(ctx, scale):\n    return scale\n" % k)
+        open(os.path.join(mega_dir, "docs", "notes.md"), "w", encoding="utf-8").write("TARGET_MOD_99 in docs\n")
+        subprocess.run(["git", "add", "."], cwd=mega_dir, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=mega_dir, capture_output=True, check=True)
+        for k in range(20):
+            open(os.path.join(mega_dir, "src", "core", "c_%02d.luau" % k), "a", encoding="utf-8").write("-- TARGET_MOD_99\n")
+        for k in range(10):
+            open(os.path.join(mega_dir, "src", "ui", "u_%02d.py" % k), "a", encoding="utf-8").write("# TARGET_MOD_99\n")
+
+        # 37a: git_diff_summary on 30 files shows Top dirs + per-dir counts
+        r_m_diff = rpc(78, "tools/call", {"name": "cm_read", "arguments": {"op": "diff", "cwd": mega_dir, "stat_only": True}})
+        m_diff_txt = r_m_diff["result"]["content"][0]["text"]
+        assert r_m_diff["result"]["isError"] is False and "Top dirs:" in m_diff_txt and "src/core/ (20)" in m_diff_txt and "src/ui/ (10)" in m_diff_txt, m_diff_txt
+
+        # 37b: outline preserves real Luau & Python parameter signatures
+        r_m_out = rpc(79, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "cwd": mega_dir, "paths": ["src/core/c_00.luau", "src/ui/u_00.py"]}})
+        m_out_txt = r_m_out["result"]["content"][0]["text"]
+        assert r_m_out["result"]["isError"] is False and "run_00(rig: Model, speed: number)" in m_out_txt and "def render_00(ctx, scale)" in m_out_txt, m_out_txt
+
+        # 37c: cm_read(search) with dir path ["src"] + files:/count: prefixes skips docs/ and returns all 30 files!
+        r_m_src = rpc(80, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": mega_dir, "paths": ["src"], "patterns": ["files:TARGET_MOD_99", "count:TARGET_MOD_99"]}})
+        m_src_txt = r_m_src["result"]["content"][0]["text"]
+        assert r_m_src["result"]["isError"] is False and "notes.md" not in m_src_txt and "c_19.luau" in m_src_txt and "u_09.py" in m_src_txt, m_src_txt
+        print("v1.0.0 mega-diff Top dirs + real signatures + cm_read files:/dir filter: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(77, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        rpc(81, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.4.0 CHECKS PASSED")
+    print("ALL V1.0.0 CHECKS PASSED")
 
 
 if __name__ == "__main__":

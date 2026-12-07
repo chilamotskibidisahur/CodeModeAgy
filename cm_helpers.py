@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Zero-dependency helper library for CodeModeAgy v3.1.
+"""Zero-dependency helper library for CodeModeAgy v1.0.0.
 
 Preloaded into persistent `py_exec` sessions by `worker.py` (and runnable via CLI):
   - Search & navigation : find_files, grep, fuzzy_files, git, batch_search, tree (.gitignore-aware)
@@ -1135,8 +1135,11 @@ def _format_compact_numstat(code_entries, bulky_entries, max_bytes):
                 order.append(key)
             tag = "bin" if is_bin else ("+%d/-%d" % (adds, dels))
             groups[key].append("%s(%s)" % (bname, tag))
+        top_ranked = sorted(groups.items(), key=lambda kv: (-len(kv[1]), kv[0]))[:5]
+        lines.append("Top dirs: " + ", ".join("%s (%d)" % (k, len(v)) for k, v in top_ranked))
         for key in order:
-            lines.append("  %s: %s" % (key, ", ".join(groups[key])))
+            items = groups[key]
+            lines.append("  %s (%d): %s" % (key, len(items), ", ".join(items)))
 
     text = "\n".join(lines)
     if len(text.encode("utf-8", "replace")) > max_bytes:
@@ -1306,7 +1309,8 @@ def _run_single_search_query(spec, default_cwd):
     root = spec.get("path") or spec.get("root") or default_cwd
     if not os.path.isabs(root):
         root = os.path.join(default_cwd, root)
-    limit = int(spec.get("limit", 40))
+    default_lim = 200 if spec.get("output_mode") in ("files_with_matches", "count") else 40
+    limit = int(spec.get("limit", default_lim))
 
     label = "%s:%s" % (qtype, str(pattern)[:60])
     try:
@@ -1410,6 +1414,20 @@ def _find_brace_end(lines, start_idx):
     return len(lines) if seen_open else start_idx + 1
 
 
+def _format_py_args(fn_args):
+    parts = [a.arg for a in getattr(fn_args, "posonlyargs", [])] + [a.arg for a in fn_args.args]
+    if fn_args.vararg:
+        parts.append("*" + fn_args.vararg.arg)
+    for a in fn_args.kwonlyargs:
+        parts.append(a.arg)
+    if fn_args.kwarg:
+        parts.append("**" + fn_args.kwarg.arg)
+    sig = ", ".join(parts)
+    if len(sig) > 64:
+        sig = sig[:61] + "..."
+    return sig
+
+
 def _outline_python(text):
     symbols = []
     try:
@@ -1424,11 +1442,11 @@ def _outline_python(text):
                 if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     prefix = "async def" if isinstance(item, ast.AsyncFunctionDef) else "def"
                     iend = getattr(item, "end_lineno", item.lineno)
-                    symbols.append((item.lineno, iend, "  %s %s()" % (prefix, item.name)))
+                    symbols.append((item.lineno, iend, "  %s %s(%s)" % (prefix, item.name, _format_py_args(item.args))))
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
             prefix = "async def" if isinstance(node, ast.AsyncFunctionDef) else "def"
             end = getattr(node, "end_lineno", node.lineno)
-            symbols.append((node.lineno, end, "%s %s()" % (prefix, node.name)))
+            symbols.append((node.lineno, end, "%s %s(%s)" % (prefix, node.name, _format_py_args(node.args))))
         elif isinstance(node, ast.Assign):
             for t in node.targets:
                 if isinstance(t, ast.Name) and (t.id.isupper() or t.id == "__all__"):
@@ -1488,11 +1506,20 @@ def _outline_c_like(lines):
 
 def _outline_lua(lines):
     symbols = []
-    rx = re.compile(r"^\s*(?:local\s+)?function\s+([A-Za-z_][\w.:]*)\s*\(|^\s*([A-Za-z_][\w.]*)\s*=\s*function\s*\(")
+    rx = re.compile(
+        r"^\s*(?:local\s+)?function\s+([A-Za-z_][\w.:]*)\s*(\([^)]*\)?(?:\s*:\s*[^-\r\n]+)?)"
+        r"|^\s*([A-Za-z_][\w.]*)\s*=\s*function\s*(\([^)]*\)?(?:\s*:\s*[^-\r\n]+)?)"
+    )
     for i, line in enumerate(lines):
         m = rx.match(line)
         if m:
-            name = m.group(1) or m.group(2)
+            name = m.group(1) or m.group(3)
+            raw_sig = (m.group(2) if m.group(1) else m.group(4)) or "()"
+            raw_sig = re.sub(r"\s+", " ", raw_sig.strip())
+            if not raw_sig.startswith("("):
+                raw_sig = "()"
+            if len(raw_sig) > 72:
+                raw_sig = raw_sig[:69] + "..."
             # Track end conservatively by indentation or `end`
             indent = len(line) - len(line.lstrip())
             end = i + 1
@@ -1500,7 +1527,7 @@ def _outline_lua(lines):
                 if lines[j].strip() == "end" and (len(lines[j]) - len(lines[j].lstrip())) <= indent:
                     end = j + 1
                     break
-            symbols.append((i + 1, end, "fn %s()" % name))
+            symbols.append((i + 1, end, "fn %s%s" % (name, raw_sig)))
     return symbols
 
 
@@ -2899,7 +2926,7 @@ def _main_cli(argv):
 
     if not args or args[0] in ("-h", "--help", "help"):
         print(
-            "CodeModeAgy CLI v3.3 (Swarm / subagent / Terminal Sandbox fallback):\n"
+            "CodeModeAgy CLI v1.0.0 (Swarm / subagent / Terminal Sandbox fallback):\n"
             "  python cm_helpers.py [--cwd DIR] outline <file1> [file2 ...]\n"
             "  python cm_helpers.py [--cwd DIR] search  '<json_queries_or_regex>' | --stdin\n"
             "  python cm_helpers.py [--cwd DIR] slices  '<json_specs>' | path:1-40 ... | --stdin\n"

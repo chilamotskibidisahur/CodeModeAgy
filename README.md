@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 3.4.0](https://img.shields.io/badge/version-3.4.0-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
+[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -20,7 +20,7 @@ English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How
 
 | Auto Split-Privilege Schema | Real Monorepo Search & Outline | 147-File Mega `git diff` Coverage | Spills & Client Intrusion |
 | :---: | :---: | :---: | :---: |
-| **`3` tools / `2,635 B`**<br>`cm_read` `1,023 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs `v2.1`)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
+| **`3` tools / `2,649 B`**<br>`cm_read` `1,037 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs legacy)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
 
 ---
 
@@ -98,7 +98,7 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git to ~/.gemini/tools
 
 AI coding agents lose most wall-clock time not to token generation, but to **serial tool round-trips, cloud safety reviews on fragmented calls, oversized raw tool dumps, environment mismatches, and multi-agent collisions**. CodeModeAgy eliminates these bottlenecks directly:
 
-| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v3.3.0`) Eliminates It |
+| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.0.0`) Eliminates It |
 |---|---|
 | **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `py_exec` call** (cutting `N` serial reviews down to `1`). |
 | **Cold-start repo exploration** | Non-blocking `SessionStart` hook (`<= 1.5 KB`, `~165–190 ms`) injects git status, manifest summary, 2-level tree, Swarm worktree hint, oversized-rule alerts, and read-only eager-risk warnings once per session. |
@@ -139,7 +139,7 @@ All numbers below were measured directly over live **MCP stdio JSON-RPC** on Win
 
 Measured on a real multi-language production workspace (`455` tracked files, top 10 `.luau` files totaling **`1,900.6 KB`**, **`147` modified files** / `+50,091 -14,944` lines, real project `.venv` with `PIL` + `anyio`):
 
-| Real-World Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
+| Real-World Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **4-query search** (regex + count + fuzzy + `git status`) | `5,523.9 ms` *(47× slower)* | `806.1 ms` (`6,030 B`) | **`117.4 ms` (`4,571 B`)** *(29% faster, 46% fewer bytes)* | `164.9 ms` (`8,423 B`) |
 | **Outline top 10 `.luau` files (`1.90 MB` real code)** | ❌ No | `71.9 ms` (`181` sym) | **`75.7 ms` (`7,477 B`)** *(**1.8× faster**)* | `136.3 ms` (`8,409 B`) |
@@ -153,16 +153,25 @@ Measured on a real multi-language production workspace (`455` tracked files, top
 
 Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noise files + `28 KB` `package-lock.json` diff + isolated `.venv`):
 
-| Synthetic Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
+| Synthetic Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(~2× larger)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **4-query search (600 `.gitignore`d noise files)** | `133.0 ms` *(❌ leaks noise)* | `92.0 ms` *(✅ clean)* | **`81.4 ms`** *(✅ clean)* | `73.7 ms` *(✅ clean)* |
 | **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** *(34% faster)* | `149.1 ms` |
 | **Indent-shifted edit auto-recovery + `undo_edits()`** | ❌ No | ❌ No | **✅ Yes (`8.5 ms`)** | ❌ No |
-| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,289.1 ms` *(serial)* | `392.3 ms` | **`394.4 ms`** *(3.27× vs `v2.1`)* | `412.1 ms` |
+| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,289.1 ms` *(serial)* | `392.3 ms` | **`394.4 ms`** *(3.27× speedup)* | `412.1 ms` |
 | **Dual 8 KB `stdout` + 8 KB `stderr` inline bytes** | `16,023 B` *(❌ spills)* | `16,023 B` *(❌ spills)* | **`8,637 B`** *(✅ 0 spill)* | N/A |
 | **Reset RAM + run fresh code** | 2 MCP calls | 2 MCP calls | **1 MCP call (`reset=True`)** | N/A |
+
+### 3. Live A/B Agent Transcript Benchmark (`flash-lite` vs `flash` — 12 Runs)
+
+Measured from exact Antigravity `transcript_full.jsonl` telemetry across 3 end-to-end tasks (multi-search on a 3,247-line file, 147-file mega-diff + signatures, 3-file edit + `.venv` verification):
+
+| Model Tier | Mode | Accuracy | Tool Calls | Tool Errors | Wall Time | Tool Payload | Recommended Mode |
+|---|---|---:|---:|---:|---:|---:|---|
+| **`gemini-3.5-flash-lite`** | Baseline vs **CodeMode** | 100% vs 77.1% *(shortcut risk on `py_exec`)* | 24 → **7 (-71%)** | 9 → **0** | 86s → **35s (2.46×)** | 28 KB → **13.7 KB (-52%)** | **`--readonly` (`cm_read`)** |
+| **`gemini-4-hydrogen` (`flash`)** | Baseline vs **CodeMode** | **100.0%** vs **100.0%** | 21 → **16 (-24%)** | **0** → **0** | 83s → **82s** (*T1 -33%*) | 128 KB → **70 KB (-45%)** | **`--split` (`cm_read` + `py_exec`)** |
 
 <details>
 <summary><b>Fixed prompt overhead breakdown</b></summary>
@@ -236,7 +245,7 @@ print(run_checks(["pytest -q", "ruff check ."]))
 
 ## Swarm & Terminal Sandbox CLI
 
-`CodeModeAgy v3.3.0` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
+`CodeModeAgy v1.0.0` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
 
 1. **16-Session Concurrent Pool with Safe LRU Eviction (`server.py`):** Up to 16 parallel worker sessions run concurrently on separate threads and isolated Python subprocesses. When full, the oldest idle session is evicted automatically instead of failing with `Too many active sessions`.
 2. **Automatic Collision Isolation on `default`:** Even if two Swarm workers forget to pass `session="<worker-name>"` and invoke `py_exec` simultaneously from two different worktrees, `server.py` detects the live collision and auto-routes the second worker into a deterministic `wt_<worktree>` session — zero blocking, zero cross-worktree `cwd`/RAM corruption.
