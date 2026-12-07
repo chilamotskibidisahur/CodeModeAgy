@@ -16,11 +16,11 @@ English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How
 
 ---
 
-**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. It uses an **Auto Split-Privilege Architecture** exposing **3 ultra-compact flat-schema tools (`2,635 B` total — ~2× smaller than 5-tool plugins)**: a **static zero-exec read-only tool `cm_read`** (`1,023 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) alongside a persistent Python REPL (`py_exec` `1,140 B` + `py_reset`) packing **18 preloaded helpers**, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
+**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. It uses an **Auto Split-Privilege Architecture** exposing **3 ultra-compact flat-schema tools (`2,673 B` total — ~2× smaller than 5-tool plugins)**: a **static zero-exec read-only tool `cm_read`** (`1,065 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) alongside a persistent Python REPL (`py_exec` `1,140 B` + `py_reset` `468 B`) packing **18 preloaded helpers**, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
 
-| Auto Split-Privilege Schema | Real Monorepo Search & Outline | 147-File Mega `git diff` Coverage | Spills & Client Intrusion |
+| Flagship 2-Project A/B Build | Auto Split-Privilege Schema | Real Monorepo Search & Diff | Spills & Client Intrusion |
 | :---: | :---: | :---: | :---: |
-| **`3` tools / `2,649 B`**<br>`cm_read` `1,037 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs legacy)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
+| **`-31.0%` turns · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`3` tools / `2,673 B`**<br>`cm_read` `1,065 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs legacy)<br>**`144 / 144` (100%)** 147-file `git diff` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
 
 ---
 
@@ -155,7 +155,7 @@ Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noi
 
 | Synthetic Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(~2× larger)* |
+| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,673 B`** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,065 B`) | 5 / `5,222 B` *(~2× larger)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **4-query search (600 `.gitignore`d noise files)** | `133.0 ms` *(❌ leaks noise)* | `92.0 ms` *(✅ clean)* | **`81.4 ms`** *(✅ clean)* | `73.7 ms` *(✅ clean)* |
 | **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** *(34% faster)* | `149.1 ms` |
@@ -173,10 +173,48 @@ Measured from exact Antigravity `transcript_full.jsonl` telemetry across 3 end-t
 | **`gemini-3.5-flash-lite`** | Baseline vs **CodeMode** | 100% vs 77.1% *(shortcut risk on `py_exec`)* | 24 → **7 (-71%)** | 9 → **0** | 86s → **35s (2.46×)** | 28 KB → **13.7 KB (-52%)** | **`--readonly` (`cm_read`)** |
 | **`gemini-4-hydrogen` (`flash`)** | Baseline vs **CodeMode** | **100.0%** vs **100.0%** | 21 → **16 (-24%)** | **0** → **0** | 83s → **82s** (*T1 -33%*) | 128 KB → **70 KB (-45%)** | **`--split` (`cm_read` + `py_exec`)** |
 
+### 4. Flagship 2-Project Full-Lifecycle A/B Benchmark (`gemini-4-neon-xhigh`)
+
+End-to-end controlled A/B build of **2 complete zero-dependency multi-module projects** (`TaskFlow` Python 3.12 — 8 modules, Kanban/Rules/HTTP API/CLI + v1→v2 schema migration, subtasks, epic rollup, rate-limited webhooks; and `LedgerLite` Node.js 24 ESM — 10 files, double-entry ledger, banker's rounding `Money`/FX, budgets, invoices, SHA-256 NDJSON journal + idempotent CSV importer, recurring schedules, FX revaluation, compaction). Each project ran **2 sequential stages** (Stage 1 greenfield build → Stage 2 cross-cutting v2 feature upgrade) inside isolated subagents (`Baseline`: built-in tools only with native parallel calls enabled; `CodeModeAgy v1.0.1`: built-in `read_file` + `code-mode` MCP). Every metric below was parsed directly from Antigravity's `transcript_full.jsonl` logs and verified against SHA-256-locked automated test suites (**100% pass, 26/26 suites, 0 tool errors on both arms**).
+
+| Combined 2-Project Metric (`P1 + P2`, ~3,500–3,700 LOC) | Baseline (Built-in) | **CodeModeAgy `v1.0.1`** | Delta |
+|---|---:|---:|---:|
+| **Test Pass Rate / Tool Errors** | `100%` (26/26) · `0` err | **`100%` (26/26) · `0` err** | Parity |
+| **Active Wall-Clock Time** | `1,052.0 s` *(17m 32s)* | **`886.0 s`** *(14m 46s)* | **`-166.0 s` (`-15.8%`, `1.19×`)** |
+| **LLM Turns** | `29` | **`20`** | **`-9` (`-31.0%`)** |
+| **Work Tool Calls** *(excl. subagent report)* | `50` *(54 total)* | **`16`** *(20 total)* | **`-34` (`-68.0%`)** |
+| **Fresh Input Tokens (`input_tokens`)** | `195,125` | **`177,710`** | **`-17,415` (`-8.9%`)** |
+| **Cached Prompt Tokens (`cache_read_tokens`)** | `1,570,942` | **`988,296`** | **`-582,646` (`-37.1%`)** |
+| **Output Tokens (`output_tokens`, thinking + code)** | `108,192` | **`93,951`** | **`-14,241` (`-13.2%`)** |
+| **Total Tokens Processed (`in + cache + out`)** | `1,874,259` | **`1,259,957`** | **`-614,302` (`-32.8%`)** |
+| **Effective Input (`fresh + 0.1×cache`)** | `352,219` | **`276,540`** | **`-75,679` (`-21.5%`)** |
+| **Blended Quota Units (`1×in + 0.1×cache + 4×out`)** | `784,987` | **`652,344`** | **`-132,643` (`-16.9%`)** |
+| **Ref. API-Equivalent Cost** *($1.25 / $0.125 / $10 per 1M)* | `$1.522` | **`$1.285`** | **`-$0.237` (`-15.6%`)** |
+
+<details>
+<summary><b>Per-project & per-stage breakdown (Stage 1 greenfield vs Stage 2 cross-cutting upgrade)</b></summary>
+
+| Run | Stage | Wall (s) | Turns | Work Calls | Fresh In | Cache Read | Output Tok | Billable Eq |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **P1 Python (`TaskFlow`)** — Baseline | Stage 1 (Greenfield) | `295.0` | `8` | `14` | `65,475` | `315,228` | `33,951` | `232,802` |
+| **P1 Python (`TaskFlow`)** — Baseline | Stage 2 (v2 Upgrade) | `169.0` | `6` | `11` | `31,295` | `432,441` | `20,078` | `154,851` |
+| **P1 Python (`TaskFlow`)** — **CodeMode** | Stage 1 (Greenfield) | **`217.0`** | **`5`** | **`4`** | **`58,146`** | **`152,135`** | **`28,335`** | **`186,700`** |
+| **P1 Python (`TaskFlow`)** — **CodeMode** | Stage 2 (v2 Upgrade) | **`142.0`** | **`5`** | **`4`** | **`30,120`** | **`330,031`** | **`18,839`** | **`138,479`** |
+| **P2 Node.js (`LedgerLite`)** — Baseline | Stage 1 (Greenfield) | `369.0` | `9` | `15` | `69,508` | `371,256` | `39,046` | `262,818` |
+| **P2 Node.js (`LedgerLite`)** — Baseline | Stage 2 (v2 Upgrade) | `219.0` | `6` | `10` | `28,847` | `452,017` | `15,117` | `134,517` |
+| **P2 Node.js (`LedgerLite`)** — **CodeMode** | Stage 1 (Greenfield) | **`289.0`** | **`5`** | **`4`** | **`62,652`** | **`160,624`** | **`31,762`** | **`205,762`** |
+| **P2 Node.js (`LedgerLite`)** — **CodeMode** | Stage 2 (v2 Upgrade) | `238.0`\* | **`5`** | **`4`** | **`26,792`** | **`345,506`** | **`15,015`** | **`121,403`** |
+
+- **Why output tokens also fell (`-13.2%`):** Batching all `8–9` created files (and `6–8` edited files across `12–20` hunks) plus inline `verify` into a single `py_exec` call eliminated 9 intermediate orchestration turns and their reasoning overhead.
+- **Why cache replay dropped `-37.1%` (`-582,646` tokens):** Every extra turn at `55k–85k` context replays the full history; cutting 9 turns avoids ~600k cached input tokens, compounding further on `> 150k` sessions.
+- **\*Honest note on P2 Stage 2 wall time (`238s` vs `219s`):** CodeMode used fewer turns (`5` vs `6`), fewer work calls (`4` vs `10`), and `-9.7%` less billable quota (`121k` vs `134k`), but hit `+35s` higher LLM cloud queue latency on identical non-MCP steps (`read_file`: `49s` vs `34s`; `send_message`: `26s` vs `15s`). Also note Stage 2 ran immediately inside the warm Stage 1 session where Baseline already held its files in context; on cold unfamiliar multi-hundred-file repos (Benchmark #3 above), tool-payload reduction reaches **`-45%` to `-52%`**.
+
+</details>
+
 <details>
 <summary><b>Fixed prompt overhead breakdown</b></summary>
 
-- `py_exec` + `py_reset` compact MCP schemas: **`~1.35 KB`** (`py_exec` alone is `1,025 B`, well under Antigravity's `1,280 B` per-tool eager budget; in `lazy` mode, **0 B** eager budget is consumed).
+- Compact split MCP schemas: **`2,673 B` total** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — every tool stays under Antigravity's `1,280 B` per-tool eager budget; in `lazy` mode, **0 B** eager budget is consumed).
 - `plugin/rules/AGENTS.md`: **`~3.3 KB`** (concise routing table + signatures, well under Antigravity's `12 KB` rule cap).
 - `SessionStart` workspace snapshot: **`<= 1.5 KB`** (injected once per session).
 

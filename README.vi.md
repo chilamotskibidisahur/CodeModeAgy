@@ -16,11 +16,11 @@
 
 ---
 
-**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.0.1` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`~2.6 KB` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` + `py_reset`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
+**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.0.1` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`2,673 B` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`1,065 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset` `468 B`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
 
-| Schema Tự Động Tách Quyền | Tìm kiếm & Outline trên Monorepo thật | Độ phủ Mega `git diff` 147 file | Tràn Spill & Can thiệp Client |
+| Benchmark Dựng 2 Dự Án Thật (Flagship) | Schema Tự Động Tách Quyền | Tìm kiếm & Diff Monorepo thật | Tràn Spill & Can thiệp Client |
 | :---: | :---: | :---: | :---: |
-| **`3` tool / `~2.6 KB`**<br>`cm_read` `~1.0 KB` (chỉ đọc) · `py_exec` `1.1 KB` | **`117.4 ms`** 4 truy vấn (**47×** bản cũ)<br>**`75.7 ms`** outline 1.90 MB Luau (**1.8×** Node) | **`144 / 144` file code (100%)**<br>`473 ms` đầy đủ · `355.8 ms` `stat_only` | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
+| **`-31.0%` lượt LLM · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`3` tool / `2,673 B`**<br>`cm_read` `1,065 B` (chỉ đọc) · `py_exec` `1,140 B` | **`117.4 ms`** 4 truy vấn (**47×** bản cũ)<br>**`144 / 144` (100%)** mega-diff 147 file | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
 
 ---
 
@@ -155,7 +155,7 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 | Bài test | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(nặng ~2×)* |
+| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,673 B`** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,065 B`) | 5 / `5,222 B` *(nặng ~2×)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **Tìm 4 truy vấn (repo có 600 file `.gitignore`)** | `133.0 ms` *(❌ lọt rác)* | `92.0 ms` *(✅ sạch)* | **`81.4 ms`** *(✅ sạch)* | `73.7 ms` *(✅ sạch)* |
 | **Sửa Atomic 5 file (10 hunks) + `verify`** | ❌ Không an toàn | `103.9 ms` | **`97.8 ms`** *(nhanh hơn 34%)* | `149.1 ms` |
@@ -173,10 +173,48 @@ Bóc tách trực tiếp từ `transcript_full.jsonl` của Antigravity qua 3 b�
 | **`gemini-3.5-flash-lite`** | Baseline vs **CodeMode** | 100% vs 77.1% *(dễ đi tắt trên `py_exec`)* | 24 → **7 (-71%)** | 9 → **0** | 86s → **35s (2.46×)** | 28 KB → **13.7 KB (-52%)** | **`--readonly` (`cm_read`)** |
 | **`gemini-4-hydrogen` (`flash`)** | Baseline vs **CodeMode** | **100.0%** vs **100.0%** | 21 → **16 (-24%)** | **0** → **0** | 83s → **82s** (*T1 -33%*) | 128 KB → **70 KB (-45%)** | **`--split` (`cm_read` + `py_exec`)** |
 
+### 4. Benchmark A/B Dựng Trọn 2 Dự Án Thực Tế trên Model Flagship (`gemini-4-neon-xhigh`)
+
+Thử nghiệm đối chứng A/B khép kín khi dựng **2 dự án đa module hoàn chỉnh không dependency**: **Dự án 1 — `TaskFlow` (Python 3.12, 8 module)** gồm Kanban workflow engine, WIP limit, DFS chống vòng phụ thuộc, rule engine, HTTP API, CLI + nâng cấp **Stage 2** (schema migration `v1 → v2`, weighted subtasks, done guard, epic rollup, `WebhookSink` giới hạn tần suất); và **Dự án 2 — `LedgerLite` (Node.js 24 ESM, 10 file)** gồm sổ kép double-entry, `Money` banker's rounding & split không mất xu, `FxTable`, ngân sách rollover, hóa đơn + thuế/chiết khấu, journal NDJSON kiểm SHA-256 & phục hồi corrupt tail, REST API, CLI + nâng cấp **Stage 2** (CSV importer idempotent, recurring schedule neo cuối tháng, FX revaluation, compaction). Mỗi dự án chạy **2 giai đoạn nối tiếp** trên subagent cô lập (`Baseline`: chỉ dùng tool gốc Antigravity và được gọi song song tự do; `CodeModeAgy v1.0.1`: `read_file` gốc + MCP `code-mode`). Toàn bộ số liệu bóc trực tiếp từ `transcript_full.jsonl` và kiểm định độc lập với bộ test khóa SHA-256 (**100% PASS, 26/26 test suites, 0 lỗi tool ở cả hai nhánh**).
+
+| Tổng hợp 2 Dự án (`P1 + P2`, ~3,500–3,700 dòng code) | Baseline (Built-in) | **CodeModeAgy `v1.0.1`** | Chênh lệch |
+|---|---:|---:|---:|
+| **Độ chính xác / Lỗi Tool** | `100%` (26/26) · `0` lỗi | **`100%` (26/26) · `0` lỗi** | Ngang nhau |
+| **Thời gian thực thi (Active Wall-Clock)** | `1,052.0 s` *(17m 32s)* | **`886.0 s`** *(14m 46s)* | **`-166.0 s` (`-15.8%`, `1.19×`)** |
+| **Số lượt gọi LLM (Turns)** | `29` | **`20`** | **`-9` (`-31.0%`)** |
+| **Work Tool Calls** *(không tính tin nhắn báo cáo)* | `50` *(54 tổng)* | **`16`** *(20 tổng)* | **`-34` (`-68.0%`)** |
+| **Fresh Input Tokens (`input_tokens`)** | `195,125` | **`177,710`** | **`-17,415` (`-8.9%`)** |
+| **Cached Prompt Tokens (`cache_read_tokens`)** | `1,570,942` | **`988,296`** | **`-582,646` (`-37.1%`)** |
+| **Output Tokens (`output_tokens`, thinking + code)** | `108,192` | **`93,951`** | **`-14,241` (`-13.2%`)** |
+| **Tổng Token xử lý (`in + cache + out`)** | `1,874,259` | **`1,259,957`** | **`-614,302` (`-32.8%`)** |
+| **Effective Input (`fresh + 0.1×cache`)** | `352,219` | **`276,540`** | **`-75,679` (`-21.5%`)** |
+| **Quy đổi Quota hỗn hợp (`1×in + 0.1×cache + 4×out`)** | `784,987` | **`652,344`** | **`-132,643` (`-16.9%`)** |
+| **Chi phí API tham khảo** *($1.25 / $0.125 / $10 per 1M)* | `$1.522` | **`$1.285`** | **`-$0.237` (`-15.6%`)** |
+
+<details>
+<summary><b>Chi tiết từng dự án & từng giai đoạn (Stage 1 dựng mới vs Stage 2 nâng cấp đa file)</b></summary>
+
+| Phiên chạy | Giai đoạn | Wall (s) | Turns | Work Calls | Fresh In | Cache Read | Output Tok | Billable Eq |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| **P1 Python (`TaskFlow`)** — Baseline | Stage 1 (Dựng mới) | `295.0` | `8` | `14` | `65,475` | `315,228` | `33,951` | `232,802` |
+| **P1 Python (`TaskFlow`)** — Baseline | Stage 2 (Nâng cấp v2) | `169.0` | `6` | `11` | `31,295` | `432,441` | `20,078` | `154,851` |
+| **P1 Python (`TaskFlow`)** — **CodeMode** | Stage 1 (Dựng mới) | **`217.0`** | **`5`** | **`4`** | **`58,146`** | **`152,135`** | **`28,335`** | **`186,700`** |
+| **P1 Python (`TaskFlow`)** — **CodeMode** | Stage 2 (Nâng cấp v2) | **`142.0`** | **`5`** | **`4`** | **`30,120`** | **`330,031`** | **`18,839`** | **`138,479`** |
+| **P2 Node.js (`LedgerLite`)** — Baseline | Stage 1 (Dựng mới) | `369.0` | `9` | `15` | `69,508` | `371,256` | `39,046` | `262,818` |
+| **P2 Node.js (`LedgerLite`)** — Baseline | Stage 2 (Nâng cấp v2) | `219.0` | `6` | `10` | `28,847` | `452,017` | `15,117` | `134,517` |
+| **P2 Node.js (`LedgerLite`)** — **CodeMode** | Stage 1 (Dựng mới) | **`289.0`** | **`5`** | **`4`** | **`62,652`** | **`160,624`** | **`31,762`** | **`205,762`** |
+| **P2 Node.js (`LedgerLite`)** — **CodeMode** | Stage 2 (Nâng cấp v2) | `238.0`\* | **`5`** | **`4`** | **`26,792`** | **`345,506`** | **`15,015`** | **`121,403`** |
+
+- **Tại sao `output_tokens` cũng giảm `-13.2%`:** Gom toàn bộ `8–9` file tạo mới (và `6–8` file sửa với `12–20` hunks) kèm `verify` vào 1 lệnh `py_exec` duy nhất giúp cắt bỏ 9 lượt điều phối trung gian cùng phần reasoning đi kèm.
+- **Tại sao `cache_read_tokens` giảm `-37.1%` (`-582,646` token):** Mỗi lượt thừa ở vùng `55k–85k` context đều phải phát lại toàn bộ lịch sử; giảm 9 lượt tiết kiệm ngay gần 600k token cache replay, và hiệu ứng này càng rõ trên phiên `> 150k` context.
+- **\*Ghi chú trung thực về P2 Stage 2 (`238s` vs `219s`):** CodeMode vẫn ít lượt hơn (`5` vs `6`), ít work calls hơn (`4` vs `10`) và tiết kiệm `-9.7%` quota (`121k` vs `134k`), nhưng gặp độ trễ hàng đợi cloud LLM cao hơn `+35s` ở các bước không dùng MCP giống hệt nhau (`read_file`: `49s` vs `34s`; `send_message`: `26s` vs `15s`). Ngoài ra Stage 2 chạy nối tiếp trong cùng phiên ấm của Stage 1 (Baseline vẫn còn sẵn code trong context); trên repo lạ hàng trăm file (Benchmark #3 phía trên), dung lượng tool payload giảm tới **`-45%` đến `-52%`**.
+
+</details>
+
 <details>
 <summary><b>Chi phí prompt cố định (Fixed Prompt Overhead)</b></summary>
 
-- Schema gọn của `py_exec` + `py_reset`: **`~1.35 KB`** (riêng `py_exec` chỉ `1,025 B`, dưới ngưỡng `1,280 B` Eager của Antigravity; khi ở chế độ `lazy` tốn **0 B** ngân sách Eager).
+- Bộ schema tách quyền gọn: **`2,673 B` tổng** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — cả 3 đều dưới ngưỡng `1,280 B` Eager của Antigravity; khi ở chế độ `lazy` tốn **0 B** ngân sách Eager).
 - `plugin/rules/AGENTS.md`: **`~3.3 KB`** (gọn gàng, dưới xa giới hạn cắt 12 KB của Antigravity).
 - Snapshot `SessionStart`: **`<= 1.5 KB`** (bơm 1 lần đầu phiên).
 
