@@ -6,8 +6,8 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt)
-[![Version 3.2.0](https://img.shields.io/badge/version-3.2.0-2ea44f)](#tính-năng-nổi-bật-v320)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v320)
+[![Version 3.2.1](https://img.shields.io/badge/version-3.2.1-2ea44f)](#tính-năng-nổi-bật-v321)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v321)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
@@ -16,12 +16,12 @@
 
 ---
 
-**CodeModeAgy `v3.2.0`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic linh hoạt (`old`/`new`) tự căn lề + hoàn tác `undo_edits()`, tự hot-reload helper không mất biến RAM, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
+**CodeModeAgy `v3.2.1`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic linh hoạt (`old`/`new`) tự căn lề + hoàn tác `undo_edits()`, tự hot-reload helper không mất biến RAM, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
 
-## ✨ Tính năng nổi bật (`v3.2.0`)
+## ✨ Tính năng nổi bật (`v3.2.1`)
 
 * **Tự nhận `.venv` của dự án (`use_venv`, `venv_exec`, `run_checks(..., use_venv=True)`)**: Tự tìm `.venv`/`venv` gần nhất theo `cwd` để `run_checks` chạy thẳng `pytest`/`ruff`/`python` của dự án, hoặc chạy mã tách biệt ngay trong `.venv` bằng `venv_exec(...)`.
-* **Lọc `git diff` chia quota công bằng (`git_diff_summary`)**: Luôn in đủ `--stat` toàn bộ file, đẩy lockfile/snapshot nặng xuống cuối và chia đều dung lượng cho từng file code để không bao giờ cắt rụng file ở giữa.
+* **Lọc `git diff` siêu nhanh + chia quota công bằng (`git_diff_summary`)**: Quét `--numstat -z` gom nhóm theo thư mục (hiện đủ **100% file** kể cả mega-diff 140+ file), bỏ qua hẳn việc diff lockfile, hỗ trợ `stat_only=True` và chỉ tải hunk chọn lọc theo ngân sách.
 * **Xóa RAM 1 lượt & cảnh báo trôi trạng thái (`py_exec(..., reset=True)`)**: Vừa reset RAM sạch vừa chạy code mới trong 1 tool call, kèm nhắc nhẹ khi đổi repo hoặc phiên mở quá dài.
 * **Báo lỗi `apply_edits` kèm ngữ cảnh sửa 1 phát ăn ngay**: Khi hunk trùng nhiều vị trí, tự in kèm `±1` dòng ngữ cảnh cho từng chỗ trùng + nhắc `best_effort=True` để sửa ngay mà không cần đọc lại file.
 

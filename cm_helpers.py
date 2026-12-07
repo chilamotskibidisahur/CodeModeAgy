@@ -1056,11 +1056,78 @@ def _run_git_raw(args, cwd=None, timeout=15):
     )
 
 
-def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=False, cwd=None, timeout=15):
-    """Return a fair-quota git diff summary that never silently drops middle code files.
+def _parse_numstat_z(raw):
+    """Parse `git diff --numstat -z` output into list of (rel_path, adds, dels, is_binary)."""
+    entries = []
+    if not raw:
+        return entries
+    parts = raw.split("\0")
+    i = 0
+    n = len(parts)
+    while i < n:
+        rec = parts[i]
+        i += 1
+        if not rec:
+            continue
+        fields = rec.split("\t", 2)
+        if len(fields) < 3:
+            continue
+        a_s, d_s, p = fields
+        if p == "":
+            # Rename record in -z format: "<a\td\t>\0<old>\0<new>\0"
+            old_p = parts[i] if i < n else ""
+            new_p = parts[i + 1] if i + 1 < n else old_p
+            i += 2
+            p = new_p or old_p
+        is_bin = (a_s == "-" or d_s == "-")
+        adds = 0 if is_bin else int(a_s or 0)
+        dels = 0 if is_bin else int(d_s or 0)
+        entries.append((p, adds, dels, is_bin))
+    return entries
 
-    Always prints full `--stat` first, deprioritizes bulky lockfiles/generated artifacts,
-    and allocates remaining UTF-8 byte budget fairly across every modified code file.
+
+def _format_compact_numstat(code_entries, bulky_entries, max_bytes):
+    """Format compact file stat map: per-line for <=25 files, directory-grouped for large diffs."""
+    total_files = len(code_entries) + len(bulky_entries)
+    total_adds = sum(x[1] for x in code_entries) + sum(x[1] for x in bulky_entries)
+    total_dels = sum(x[2] for x in code_entries) + sum(x[2] for x in bulky_entries)
+    lines = [
+        "[git_diff_summary] %d file(s) (%d code, %d deprioritized) | +%d/-%d"
+        % (total_files, len(code_entries), len(bulky_entries), total_adds, total_dels)
+    ]
+
+    if len(code_entries) <= 25:
+        for rel, adds, dels, is_bin in code_entries:
+            stat_s = "bin" if is_bin else ("+%d/-%d" % (adds, dels))
+            lines.append("  %s (%s)" % (rel, stat_s))
+    else:
+        groups = {}
+        order = []
+        for rel, adds, dels, is_bin in code_entries:
+            norm_p = rel.replace("\\", "/")
+            dname, bname = os.path.split(norm_p)
+            key = (dname + "/") if dname else "./"
+            if key not in groups:
+                groups[key] = []
+                order.append(key)
+            tag = "bin" if is_bin else ("+%d/-%d" % (adds, dels))
+            groups[key].append("%s(%s)" % (bname, tag))
+        for key in order:
+            lines.append("  %s: %s" % (key, ", ".join(groups[key])))
+
+    text = "\n".join(lines)
+    if len(text.encode("utf-8", "replace")) > max_bytes:
+        note = "\n... [file list capped; pass paths=[...] to narrow]"
+        text = slice_utf8_bytes(text, max(200, max_bytes - len(note.encode("utf-8")))) + note
+    return text
+
+
+def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=False, stat_only=False, cwd=None, timeout=15):
+    """Return a fast, fair-quota git diff summary that never silently drops code files.
+
+    Uses a single `--numstat -z` scan to list every modified file compactly (directory-grouped
+    on large diffs), skips diffing bulky lockfiles/snapshots entirely, and fetches unified diff
+    hunks only for code files that fit the remaining byte budget.
     """
     max_b = max(1200, min(int(max_bytes or 7800), 45000))
     ctx = max(0, min(int(context if context is not None else 2), 10))
@@ -1077,116 +1144,123 @@ def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=F
     elif rev:
         base_args.append(str(rev))
 
-    stat_args = base_args + ["--stat=100,80"]
-    patch_args = base_args + ["-U%d" % ctx]
+    numstat_args = base_args + ["--numstat", "-z"]
     if path_list:
-        stat_args += ["--"] + [str(p) for p in path_list]
-        patch_args += ["--"] + [str(p) for p in path_list]
+        numstat_args += ["--"] + [str(p) for p in path_list]
 
-    p_stat = _run_git_raw(stat_args, cwd=cwd, timeout=timeout)
+    p_stat = _run_git_raw(numstat_args, cwd=cwd, timeout=timeout)
     if p_stat.returncode != 0 and rev == "HEAD" and not staged:
         # Unborn branch / no HEAD commit yet: fallback to working tree diff
         base_args = ["diff", "--no-color", "--no-ext-diff"]
-        stat_args = base_args + ["--stat=100,80"] + (["--"] + [str(p) for p in path_list] if path_list else [])
-        patch_args = base_args + ["-U%d" % ctx] + (["--"] + [str(p) for p in path_list] if path_list else [])
-        p_stat = _run_git_raw(stat_args, cwd=cwd, timeout=timeout)
+        numstat_args = base_args + ["--numstat", "-z"] + (["--"] + [str(p) for p in path_list] if path_list else [])
+        p_stat = _run_git_raw(numstat_args, cwd=cwd, timeout=timeout)
 
-    stat_out = strip_ansi(p_stat.stdout).strip()
-    if p_stat.returncode != 0 and not stat_out:
+    if p_stat.returncode != 0 and not p_stat.stdout:
         raise RuntimeError("git diff failed: %s" % strip_ansi(p_stat.stderr).strip())
-    if not stat_out:
+
+    entries = _parse_numstat_z(p_stat.stdout)
+    if not entries:
         return "[git_diff_summary] No changes."
 
-    p_patch = _run_git_raw(patch_args, cwd=cwd, timeout=timeout)
-    raw_patch = strip_ansi(p_patch.stdout)
-
-    # Split unified diff into per-file blocks
-    blocks = []
-    cur = []
-    for line in raw_patch.splitlines():
-        if line.startswith("diff --git ") and cur:
-            blocks.append("\n".join(cur))
-            cur = [line]
+    code_entries = []
+    bulky_entries = []
+    for item in entries:
+        if _is_low_signal_diff_path(item[0]):
+            bulky_entries.append(item)
         else:
-            cur.append(line)
-    if cur:
-        blocks.append("\n".join(cur))
-
-    code_items = []
-    bulky_items = []
-    for idx, blk in enumerate(blocks):
-        rel = _extract_diff_file_path(blk)
-        if _is_low_signal_diff_path(rel):
-            adds = sum(1 for l in blk.splitlines() if l.startswith("+") and not l.startswith("+++"))
-            dels = sum(1 for l in blk.splitlines() if l.startswith("-") and not l.startswith("---"))
-            bulky_items.append((idx, rel, adds, dels, blk))
-        else:
-            code_items.append((idx, rel, blk))
-
-    header = "[git_diff_summary] %d file(s) (%d code, %d deprioritized)\n%s" % (
-        len(blocks),
-        len(code_items),
-        len(bulky_items),
-        stat_out,
-    )
-    if len(header.encode("utf-8", "replace")) > max_b // 2:
-        header = slice_utf8_bytes(header, max_b // 2)
+            code_entries.append(item)
 
     footer_lines = []
-    if bulky_items:
-        footer_lines.append("[deprioritized %d bulky/lockfile(s)]" % len(bulky_items))
-        for _, rel, adds, dels, _ in bulky_items[:12]:
-            footer_lines.append("  - %s (+%d/-%d; inspect via git('diff -- %s'))" % (rel, adds, dels, rel))
-        if len(bulky_items) > 12:
-            footer_lines.append("  ... (+%d more)" % (len(bulky_items) - 12))
+    if bulky_entries:
+        footer_lines.append("[deprioritized %d bulky/lockfile(s)]" % len(bulky_entries))
+        for rel, adds, dels, is_bin in bulky_entries[:12]:
+            tag = "bin" if is_bin else ("+%d/-%d" % (adds, dels))
+            footer_lines.append("  - %s (%s; inspect via git('diff -- %s'))" % (rel, tag, rel))
+        if len(bulky_entries) > 12:
+            footer_lines.append("  ... (+%d more)" % (len(bulky_entries) - 12))
     footer = "\n".join(footer_lines)
+    footer_b = (len(footer.encode("utf-8", "replace")) + 2) if footer else 0
 
-    used_b = len(header.encode("utf-8", "replace")) + (len(footer.encode("utf-8", "replace")) + 2 if footer else 0) + 32
-    rem_b = max(300, max_b - used_b)
-
-    # Water-filling fair byte quota across all code files so small files fit completely
-    # and no single giant file starves middle code files.
-    sized = [(i, len(blk.encode("utf-8", "replace"))) for i, (_, _, blk) in enumerate(code_items)]
-    alloc = {}
-    left = list(sized)
-    left.sort(key=lambda x: x[1])
-    budget_left = rem_b
-    while left:
-        share = max(180, budget_left // len(left))
-        progressed = False
-        next_left = []
-        for idx_c, sz in left:
-            if sz <= share:
-                alloc[idx_c] = sz
-                budget_left = max(0, budget_left - sz)
-                progressed = True
-            else:
-                next_left.append((idx_c, sz))
-        if not progressed:
-            even = max(180, budget_left // len(next_left))
-            for idx_c, _ in next_left:
-                alloc[idx_c] = even
-            break
-        left = next_left
+    header_budget = max_b - footer_b - 32 if stat_only else max(800, int((max_b - footer_b) * 0.80))
+    header = _format_compact_numstat(code_entries, bulky_entries, header_budget)
+    used_b = len(header.encode("utf-8", "replace")) + footer_b + 32
+    rem_b = max_b - used_b
 
     rendered_blocks = []
-    for i, (_, rel, blk) in enumerate(code_items):
-        cap = alloc.get(i, 300)
-        b_len = len(blk.encode("utf-8", "replace"))
-        if b_len <= cap:
-            rendered_blocks.append(blk)
+    hunk_note = ""
+    if not stat_only and code_entries and rem_b >= 420:
+        # Select only non-binary code files that can meaningfully fit in rem_b, avoiding megabyte git dumps
+        non_bin_code = [e for e in code_entries if not e[3]]
+        max_hunk_files = max(1, rem_b // 360)
+        if len(non_bin_code) <= max_hunk_files:
+            selected = [e[0] for e in non_bin_code]
         else:
-            note = "\n... [file diff capped: inspect full hunks via git('diff -- %s')]" % rel
-            note_b = len(note.encode("utf-8", "replace"))
-            body_cap = max(120, cap - note_b)
-            cut = slice_utf8_bytes(blk, body_cap)
-            # Cleanly trim to last newline if possible
-            nl = cut.rfind("\n")
-            if nl > len(cut) // 2:
-                cut = cut[:nl]
-            rendered_blocks.append(cut + note)
+            # Pick top changed code files (preserving deterministic tie-breaking)
+            ranked = sorted(non_bin_code, key=lambda e: (-(e[1] + e[2]), e[0]))
+            selected = [e[0] for e in ranked[:max_hunk_files]]
+            hunk_note = "[showing hunks for top %d/%d code file(s) by churn; pass paths=[...] for others]" % (
+                len(selected),
+                len(non_bin_code),
+            )
+            rem_b = max(300, rem_b - len(hunk_note.encode("utf-8")) - 4)
+
+        if selected:
+            patch_args = base_args + ["-U%d" % ctx, "--"] + selected
+            p_patch = _run_git_raw(patch_args, cwd=cwd, timeout=timeout)
+            raw_patch = strip_ansi(p_patch.stdout)
+
+            blocks = []
+            cur = []
+            for line in raw_patch.splitlines():
+                if line.startswith("diff --git ") and cur:
+                    blocks.append("\n".join(cur))
+                    cur = [line]
+                else:
+                    cur.append(line)
+            if cur:
+                blocks.append("\n".join(cur))
+
+            code_items = [(i, _extract_diff_file_path(blk), blk) for i, blk in enumerate(blocks)]
+            sized = [(i, len(blk.encode("utf-8", "replace"))) for i, (_, _, blk) in enumerate(code_items)]
+            alloc = {}
+            left = sorted(sized, key=lambda x: x[1])
+            budget_left = rem_b
+            while left:
+                share = max(180, budget_left // len(left))
+                progressed = False
+                next_left = []
+                for idx_c, sz in left:
+                    if sz <= share:
+                        alloc[idx_c] = sz
+                        budget_left = max(0, budget_left - sz)
+                        progressed = True
+                    else:
+                        next_left.append((idx_c, sz))
+                if not progressed:
+                    even = max(180, budget_left // len(next_left))
+                    for idx_c, _ in next_left:
+                        alloc[idx_c] = even
+                    break
+                left = next_left
+
+            for i, (_, rel, blk) in enumerate(code_items):
+                cap = alloc.get(i, 300)
+                b_len = len(blk.encode("utf-8", "replace"))
+                if b_len <= cap:
+                    rendered_blocks.append(blk)
+                else:
+                    note = "\n... [file diff capped: inspect full hunks via git('diff -- %s')]" % rel
+                    note_b = len(note.encode("utf-8", "replace"))
+                    body_cap = max(120, cap - note_b)
+                    cut = slice_utf8_bytes(blk, body_cap)
+                    nl = cut.rfind("\n")
+                    if nl > len(cut) // 2:
+                        cut = cut[:nl]
+                    rendered_blocks.append(cut + note)
 
     parts = [header]
+    if hunk_note:
+        parts.append(hunk_note)
     if rendered_blocks:
         parts.append("\n".join(rendered_blocks))
     if footer:

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.2.0 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.2.1 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.2.0", init
+    assert init["result"]["serverInfo"]["version"] == "3.2.1", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -98,7 +98,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.2.0' in h[2] for h in hits), hits\n"
+                    "assert any('3.2.1' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -980,6 +980,8 @@ def main():
                         "assert 'NEW_COMBAT_ANIM_320' in ds, ds\n"
                         "assert '[deprioritized 1 bulky/lockfile(s)]' in ds and 'package-lock.json' in ds, ds\n"
                         "assert len(ds.encode('utf-8')) <= 5000, len(ds.encode('utf-8'))\n"
+                        "ds_stat = git_diff_summary(stat_only=True)\n"
+                        "assert 'CombatAnimationService.luau' in ds_stat and 'diff --git' not in ds_stat, ds_stat\n"
                         "print('DIFF_SUMMARY_320_OK')"
                     ),
                 },
@@ -1076,7 +1078,7 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.2.0 CHECKS PASSED")
+    print("ALL V3.2.1 CHECKS PASSED")
 
 
 if __name__ == "__main__":

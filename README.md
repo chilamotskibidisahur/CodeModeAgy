@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#install)
-[![Version 3.2.0](https://img.shields.io/badge/version-3.2.0-2ea44f)](#key-features-v320)
+[![Version 3.2.1](https://img.shields.io/badge/version-3.2.1-2ea44f)](#key-features-v321)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#features)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -18,12 +18,12 @@
 
 AI coding agents waste tokens and wall-clock time on serial cloud safety reviews when searching, outlining, editing, and running checks one tool call at a time.
 
-**CodeModeAgy `v3.2.0`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
+**CodeModeAgy `v3.2.1`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
 
-## ✨ Key Features (`v3.2.0`)
+## ✨ Key Features (`v3.2.1`)
 
 * **Project `.venv` Awareness (`use_venv`, `venv_exec`, `run_checks(..., use_venv=True)`)**: Automatically detects the nearest `.venv`/`venv` and prepends it to `run_checks` subprocesses (`pytest`, `ruff`, `python` just work), or run isolated code inside any project `.venv` via `venv_exec(...)`.
-* **Fair-Quota Git Diff (`git_diff_summary`)**: Prints full `--stat` first, deprioritizes bulky lockfiles/snapshots, and distributes byte quota fairly across every modified code file so middle files are never silently truncated.
+* **Fast Fair-Quota Git Diff (`git_diff_summary`)**: Uses single-pass `--numstat -z` with compact directory grouping (100% file visibility even on 140+ file mega-diffs), skips diffing bulky lockfiles entirely, supports `stat_only=True`, and fetches fair-quota hunks selectively.
 * **Single-Call Reset & Drift Guard (`py_exec(..., reset=True)`)**: Clear stale session RAM and execute fresh code in one call, with automatic gentle notices when switching repos or accumulating long-lived RAM state.
 * **Actionable `apply_edits` Diagnostics**: Duplicate-match aborts print inline `±1` line context for every match plus a `best_effort=True` tip so multi-file batches recover in 1 turn with zero extra reads.
 
