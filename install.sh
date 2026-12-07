@@ -20,5 +20,5 @@ if ! command -v "${PY_BIN}" >/dev/null 2>&1; then
   PY_BIN="python"
 fi
 
-"${PY_BIN}" -u "${TARGET_DIR}/install_antigravity.py" --write
+"${PY_BIN}" -u "${TARGET_DIR}/install_antigravity.py" --write "$@"
 "${PY_BIN}" -u "${TARGET_DIR}/install_antigravity.py" --doctor

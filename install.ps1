@@ -18,5 +18,5 @@ if (Test-Path -LiteralPath (Join-Path $targetDir ".git")) {
     git clone $repoUrl $targetDir
 }
 
-python -u (Join-Path $targetDir "install_antigravity.py") --write
+python -u (Join-Path $targetDir "install_antigravity.py") --write @args
 python -u (Join-Path $targetDir "install_antigravity.py") --doctor

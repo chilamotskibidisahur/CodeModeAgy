@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.1.1 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.1.2 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,11 +41,15 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.1.1", init
+    assert init["result"]["serverInfo"]["version"] == "3.1.2", init
 
-    tools = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
+    tools_raw = rpc(2, "tools/list")["result"]["tools"]
+    tools = [t["name"] for t in tools_raw]
     print("tools:", tools)
     assert tools == ["py_exec", "py_reset"], tools
+    py_exec_bytes = len(json.dumps(tools_raw[0], separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+    print("py_exec schema bytes:", py_exec_bytes)
+    assert py_exec_bytes <= 1280, py_exec_bytes
 
     # 1. Basic state + hide [value] None
     r1 = rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "import os\nx = 41\nprint(os.getcwd())", "cwd": BASE}})
@@ -94,7 +98,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.1.1' in h[2] for h in hits), hits\n"
+                    "assert any('3.1.2' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -862,6 +866,48 @@ def main():
             except Exception:
                 hot_proc.kill()
 
+        # 23. v3.1.2: install_antigravity.py --lazy / --eager persistence & --doctor warnings (isolated HOME)
+        fake_home = os.path.join(tmpdir, "fake_home")
+        os.makedirs(fake_home, exist_ok=True)
+        inst_env = os.environ.copy()
+        inst_env["HOME"] = fake_home
+        inst_env["USERPROFILE"] = fake_home
+        inst_env.pop("CODEMODE_TOOL_LOADING", None)
+        inst_script = os.path.join(BASE, "install_antigravity.py")
+        mcp_cfg = os.path.join(fake_home, ".gemini", "config", "mcp_config.json")
+
+        # Fresh install defaults to eager
+        p1 = subprocess.run([sys.executable, "-u", inst_script, "--write"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p1.returncode == 0, (p1.stdout, p1.stderr)
+        c1 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert c1["mcpServers"]["code-mode"]["tools"]["py_exec"]["eager"] is True, c1
+
+        # Switch to lazy
+        p2 = subprocess.run([sys.executable, "-u", inst_script, "--write", "--lazy"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p2.returncode == 0, (p2.stdout, p2.stderr)
+        c2 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert "tools" not in c2["mcpServers"]["code-mode"], c2
+
+        # Subsequent --write without flags preserves lazy
+        p3 = subprocess.run([sys.executable, "-u", inst_script, "--write"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p3.returncode == 0, (p3.stdout, p3.stderr)
+        c3 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert "tools" not in c3["mcpServers"]["code-mode"], c3
+
+        # Simulate overlapping agy-fast plugin -> doctor stays HEALTHY (rc=0) and emits [WARN]
+        os.makedirs(os.path.join(fake_home, ".gemini", "config", "plugins", "agy-fast"), exist_ok=True)
+        p4 = subprocess.run([sys.executable, "-u", inst_script, "--doctor"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p4.returncode == 0 and "HEALTHY" in p4.stdout and "mode=lazy" in p4.stdout and "[WARN]" in p4.stdout, (p4.stdout, p4.stderr)
+
+        # Switch back to eager & verify invalid flag exits 2
+        p5 = subprocess.run([sys.executable, "-u", inst_script, "--write", "--eager"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p5.returncode == 0, (p5.stdout, p5.stderr)
+        c5 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert c5["mcpServers"]["code-mode"]["tools"]["py_exec"]["eager"] is True, c5
+        p6 = subprocess.run([sys.executable, "-u", inst_script, "--tool-loading=bogus"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+        assert p6.returncode == 2, (p6.returncode, p6.stderr)
+        print("installer lazy/eager + doctor checks: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
         rpc(25, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
 
@@ -869,7 +915,7 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.1.1 CHECKS PASSED")
+    print("ALL V3.1.2 CHECKS PASSED")
 
 
 if __name__ == "__main__":

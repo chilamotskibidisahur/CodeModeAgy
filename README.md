@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#install)
-[![Version 3.1.1](https://img.shields.io/badge/version-3.1.1-2ea44f)](#key-features-v311)
+[![Version 3.1.2](https://img.shields.io/badge/version-3.1.2-2ea44f)](#key-features-v312)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#features)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -18,9 +18,9 @@
 
 AI coding agents waste tokens and wall-clock time on serial cloud safety reviews when searching, outlining, editing, and running checks one tool call at a time.
 
-**CodeModeAgy `v3.1.1`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
+**CodeModeAgy `v3.1.2`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
 
-## ✨ Key Features (`v3.1.1`)
+## ✨ Key Features (`v3.1.2`)
 
 * **Persistent Python REPL + Live Hot-Reload (`py_exec` / `py_reset`)**: Preserves variables, imports, and functions across calls; auto-reloads edited local `.py` modules **and hot-reloads `cm_helpers.py` updates in-place without losing session RAM**; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
 * **Shared-Budget Anti-Spill (`<= 8,800 B`)**: Strips ANSI escape codes and enforces a **shared UTF-8 byte budget** across `stdout + stderr + value` so dual-stream outputs never spill to disk, while preserving full raw streams in `_last_out` / `_last_err` for `grep_out(...)`.
@@ -71,6 +71,20 @@ python install_antigravity.py --doctor
 ```
 
 Restart Antigravity (or reload MCP servers) and start a new session.
+
+### Eager vs. Lazy Mode (`tool py_exec is not enabled` Troubleshooting)
+
+Antigravity enforces a shared token budget (`customization_budget`) across skills, subagents, and eager MCP schemas. If you run many MCP servers simultaneously (or overlap with plugins like `agy-fast`), Antigravity may evict eager tools (`tool py_exec is not enabled for server code-mode`) while leaving lazy tools active. Because `py_exec` uses a 100% flat schema (`code: string`), switching to Lazy mode avoids eager eviction with zero JSON-argument corruption:
+
+```bash
+# Switch to Lazy mode (persists across future --write updates)
+python install_antigravity.py --write --lazy
+
+# Switch back to Eager mode anytime
+python install_antigravity.py --write --eager
+```
+
+You can also set `CODEMODE_TOOL_LOADING=lazy` before running the one-line installer, then open a **New Chat**.
 
 ## 📄 License
 

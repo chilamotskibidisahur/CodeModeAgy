@@ -6,8 +6,8 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt)
-[![Version 3.1.1](https://img.shields.io/badge/version-3.1.1-2ea44f)](#tính-năng-nổi-bật-v311)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v311)
+[![Version 3.1.2](https://img.shields.io/badge/version-3.1.2-2ea44f)](#tính-năng-nổi-bật-v312)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v312)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
@@ -16,9 +16,9 @@
 
 ---
 
-**CodeModeAgy `v3.1.1`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic linh hoạt (`old`/`new`) tự căn lề + hoàn tác `undo_edits()`, tự hot-reload helper không mất biến RAM, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
+**CodeModeAgy `v3.1.2`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic linh hoạt (`old`/`new`) tự căn lề + hoàn tác `undo_edits()`, tự hot-reload helper không mất biến RAM, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
 
-## ✨ Tính năng nổi bật (`v3.1.1`)
+## ✨ Tính năng nổi bật (`v3.1.2`)
 
 * **Ngân sách chung chống tràn spill tuyệt đối (`<= 8,800 B`)**: Tự động xóa mã ANSI và chia sẻ hạn mức `8,800` byte UTF-8 chung giữa `stdout + stderr + value` (tránh tràn file tạm ngay cả khi cả 2 luồng cùng lớn), lưu bản gốc vào `_last_out` / `_last_err` để lọc bằng `grep_out(...)`.
 * **Sửa nhiều file Atomic + Tự căn Indent + Hoàn tác trên RAM (`apply_edits`, `undo_edits`)**:
@@ -69,6 +69,20 @@ python install_antigravity.py --doctor
 ```
 
 Sau đó **khởi động lại Antigravity** (hoặc reload MCP server) và mở phiên chat mới.
+
+### Chế độ Eager / Lazy (Khắc phục `tool py_exec is not enabled`)
+
+Antigravity áp ngân sách chung (`customization_budget`) cho tổng skills + subagents + eager MCP schemas. Khi bạn bật nhiều MCP server cùng lúc (hoặc cài chồng thêm plugin như `agy-fast`), Antigravity có thể tự loại bỏ các tool `eager: true` (`tool py_exec is not enabled for server code-mode`) trong khi vẫn giữ tool `Lazy`. Do schema của `py_exec` phẳng 100% (`code: string`), chuyển sang chế độ `Lazy` giúp **miễn nhiễm hoàn toàn với lỗi evict** mà không bao giờ bị hỏng tham số JSON:
+
+```bash
+# Chuyển sang chế độ Lazy (tự lưu lại qua các lần cập nhật --write sau)
+python install_antigravity.py --write --lazy
+
+# Chuyển lại chế độ Eager bất cứ lúc nào
+python install_antigravity.py --write --eager
+```
+
+Hoặc đặt biến môi trường `CODEMODE_TOOL_LOADING=lazy` trước khi chạy lệnh cài nhanh, sau đó mở **New Chat**.
 
 ## 📄 Giấy phép
 

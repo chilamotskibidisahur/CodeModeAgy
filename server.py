@@ -28,7 +28,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 8
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.1.1"
+SERVER_VERSION = "3.1.2"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -428,7 +428,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v3.1: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
+                    "CodeModeAgy v3.1.2: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
                     "and concurrent checks into one py_exec call (keep 1-2 small <=800-line reads on built-in read_file). "
                     "Preloaded helpers: find_files, grep, fuzzy_files, git (read-only), batch_search, outline, read_slices, "
                     "apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state. "
