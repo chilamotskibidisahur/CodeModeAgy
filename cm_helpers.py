@@ -2823,60 +2823,167 @@ def get_helpers():
     }
 
 
+def _parse_slice_cli_arg(item):
+    """Parse either a JSON slice spec or shorthand 'path:start-end[,start2-end2]'."""
+    m = re.match(r"^(.+):(\d+-\d+(?:,\d+-\d+)*)$", item)
+    if not m:
+        return None
+    path_s, ranges_s = m.group(1), m.group(2)
+    ranges = []
+    for part in ranges_s.split(","):
+        a, b = part.split("-", 1)
+        ranges.append((int(a), int(b)))
+    return {"path": path_s, "ranges": ranges}
+
+
 def _main_cli(argv):
-    """Lightweight CLI entrypoint for swarm workers / subagents without MCP access."""
-    sys.stdout.reconfigure(encoding="utf-8", newline="\n")
-    if not argv or argv[0] in ("-h", "--help", "help"):
+    """Self-contained CLI entrypoint for Swarm workers, subagents, and sandboxed terminals."""
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+    if hasattr(sys.stderr, "reconfigure"):
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace", newline="\n")
+
+    # Extract global --cwd <dir> and --stdin anywhere outside explicit '--'
+    args = []
+    cli_cwd = None
+    use_stdin = False
+    i = 0
+    passthrough = False
+    while i < len(argv):
+        a = argv[i]
+        if a == "--" and not passthrough:
+            passthrough = True
+            args.append(a)
+            i += 1
+            continue
+        if not passthrough and a == "--cwd" and i + 1 < len(argv):
+            cli_cwd = argv[i + 1]
+            i += 2
+            continue
+        if not passthrough and a.startswith("--cwd="):
+            cli_cwd = a.split("=", 1)[1]
+            i += 1
+            continue
+        if not passthrough and a == "--stdin":
+            use_stdin = True
+            i += 1
+            continue
+        args.append(a)
+        i += 1
+
+    if not args or args[0] in ("-h", "--help", "help"):
         print(
-            "CodeModeAgy CLI (for subagents / terminal use):\n"
-            "  python cm_helpers.py outline <file1> [file2 ...]\n"
-            "  python cm_helpers.py search  '<json_queries_or_regex>'\n"
-            "  python cm_helpers.py slices  '<json_specs>'\n"
-            "  python cm_helpers.py edits   '<json_edits>' [--dry-run] [--verify '<cmd>']\n"
-            "  python cm_helpers.py checks  '<cmd1>' ['<cmd2>' ...]"
+            "CodeModeAgy CLI v3.3 (Swarm / subagent / Terminal Sandbox fallback):\n"
+            "  python cm_helpers.py [--cwd DIR] outline <file1> [file2 ...]\n"
+            "  python cm_helpers.py [--cwd DIR] search  '<json_queries_or_regex>' | --stdin\n"
+            "  python cm_helpers.py [--cwd DIR] slices  '<json_specs>' | path:1-40 ... | --stdin\n"
+            "  python cm_helpers.py [--cwd DIR] edits   '<json_edits>' | --stdin [--dry-run] [--best-effort] [--verify '<cmd>']\n"
+            "  python cm_helpers.py [--cwd DIR] checks  '<cmd1>' ['<cmd2>' ...] [--no-venv] [--full]\n"
+            "  python cm_helpers.py [--cwd DIR] diff    [rev] [--staged] [--stat-only] [--max-bytes N] [-- <paths...>]"
         )
         return 0
 
-    cmd = argv[0].lower()
-    rest = argv[1:]
+    if cli_cwd:
+        os.chdir(os.path.abspath(cli_cwd))
+
+    cmd = args[0].lower()
+    rest = args[1:]
+
+    def _read_payload(pos_args, usage):
+        if use_stdin or (pos_args and pos_args[0] == "-"):
+            return sys.stdin.read()
+        if not pos_args:
+            raise SystemExit(usage)
+        return pos_args[0]
+
     if cmd == "outline":
+        if not rest:
+            raise SystemExit("Usage: python cm_helpers.py outline <file1> [file2 ...]")
         print(outline(rest))
         return 0
+
     if cmd == "search":
-        if not rest:
-            raise SystemExit("Usage: python cm_helpers.py search '<json_queries_or_pattern>'")
-        raw = rest[0]
+        raw = _read_payload(rest, "Usage: python cm_helpers.py search '<json_queries_or_pattern>' | --stdin")
         try:
             parsed = json.loads(raw)
             queries = parsed if isinstance(parsed, list) else [parsed]
         except ValueError:
-            queries = [{"type": "regex", "pattern": raw}]
+            queries = [{"type": "regex", "pattern": raw.strip()}]
         print(batch_search(queries))
         return 0
-    if cmd == "slices":
-        if not rest:
-            raise SystemExit("Usage: python cm_helpers.py slices '<json_specs>'")
-        print(read_slices(json.loads(rest[0])))
+
+    if cmd in ("slices", "slice"):
+        if not use_stdin and rest and _parse_slice_cli_arg(rest[0]) is not None:
+            specs = [s for s in (_parse_slice_cli_arg(r) for r in rest) if s is not None]
+        else:
+            raw = _read_payload(rest, "Usage: python cm_helpers.py slices '<json_specs>' | path:1-40 ... | --stdin")
+            parsed = json.loads(raw)
+            specs = parsed if isinstance(parsed, list) else [parsed]
+        print(read_slices(specs))
         return 0
-    if cmd == "edits":
-        if not rest:
-            raise SystemExit("Usage: python cm_helpers.py edits '<json_edits>' [--dry-run] [--verify CMD]")
-        edits_obj = json.loads(rest[0])
-        dry = "--dry-run" in rest[1:]
+
+    if cmd in ("edits", "edit"):
+        flags = rest[1:] if (rest and not use_stdin and rest[0] != "-" and not rest[0].startswith("--")) else rest
+        raw = _read_payload(
+            [a for a in rest if not a.startswith("--")],
+            "Usage: python cm_helpers.py edits '<json_edits>' | --stdin [--dry-run] [--best-effort] [--verify CMD]",
+        )
+        edits_obj = json.loads(raw)
+        dry = "--dry-run" in flags
+        best = "--best-effort" in flags
         v_cmd = None
-        if "--verify" in rest[1:]:
-            vi = rest.index("--verify")
-            if vi + 1 < len(rest):
-                v_cmd = rest[vi + 1]
-        res = apply_edits(edits_obj, dry_run=dry, verify=v_cmd)
+        if "--verify" in flags:
+            vi = flags.index("--verify")
+            if vi + 1 < len(flags):
+                v_cmd = flags[vi + 1]
+        res = apply_edits(edits_obj, dry_run=dry, best_effort=best, verify=v_cmd)
         print(res)
         return 0 if res.ok else 1
-    if cmd == "checks":
-        if not rest:
-            raise SystemExit("Usage: python cm_helpers.py checks '<cmd1>' ['<cmd2>' ...]")
-        res = run_checks(rest)
+
+    if cmd in ("checks", "check"):
+        use_v = "--no-venv" not in rest
+        compact = "--full" not in rest
+        cmds = [a for a in rest if a not in ("--no-venv", "--full")]
+        if use_stdin:
+            parsed = json.loads(sys.stdin.read())
+            cmds = parsed if isinstance(parsed, list) else [parsed]
+        if not cmds:
+            raise SystemExit("Usage: python cm_helpers.py checks '<cmd1>' ['<cmd2>' ...] [--no-venv] [--full]")
+        res = run_checks(cmds, compact=compact, use_venv=use_v)
         print(res)
         return 0 if res.ok else 1
+
+    if cmd == "diff":
+        staged = False
+        stat_only = False
+        max_b = 7800
+        rev = "HEAD"
+        paths = []
+        j = 0
+        saw_rev = False
+        while j < len(rest):
+            tok = rest[j]
+            if tok == "--":
+                paths.extend(rest[j + 1 :])
+                break
+            elif tok == "--staged":
+                staged = True
+            elif tok == "--stat-only":
+                stat_only = True
+            elif tok == "--max-bytes" and j + 1 < len(rest):
+                max_b = int(rest[j + 1])
+                j += 1
+            elif tok.startswith("--max-bytes="):
+                max_b = int(tok.split("=", 1)[1])
+            elif not saw_rev and not tok.startswith("-"):
+                rev = tok
+                saw_rev = True
+            else:
+                paths.append(tok)
+            j += 1
+        print(git_diff_summary(rev=rev, paths=paths or None, max_bytes=max_b, staged=staged, stat_only=stat_only))
+        return 0
+
     raise SystemExit("Unknown CLI command '%s'. Run with --help." % cmd)
 
 

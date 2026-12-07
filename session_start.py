@@ -358,6 +358,33 @@ def _detect_eager_eviction_risk():
     return "[code-mode eager-risk] %s while py_exec is Eager — run: python install_antigravity.py --write --auto" % ", ".join(reasons)
 
 
+def _detect_swarm_worktree(ws_dir):
+    """Detect if ws_dir is a Swarm git worktree (.git file -> worktrees/<name>) and emit a session hint."""
+    import re as _re
+
+    cur = os.path.abspath(ws_dir)
+    for _ in range(4):
+        dot_git = os.path.join(cur, ".git")
+        if os.path.isfile(dot_git):
+            try:
+                raw = open(dot_git, "r", encoding="utf-8", errors="replace").read(512).strip()
+                m = _re.search(r"worktrees[/\\]([^/\\\r\n]+)", raw)
+                if m:
+                    name = _re.sub(r"[^A-Za-z0-9_-]+", "_", m.group(1)).strip("_")[:24]
+                    if name:
+                        return "Swarm worktree: %s (pass session='%s' + cwd on py_exec for parallel isolation)" % (name, name)
+            except OSError:
+                pass
+            break
+        if os.path.isdir(dot_git):
+            break
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return None
+
+
 def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
     if not ws_dir or not os.path.isdir(ws_dir) or _is_home_or_system_root(ws_dir):
         return None
@@ -374,6 +401,7 @@ def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
     sections = [
         "[code-mode startup snapshot] Workspace: %s" % ws_dir,
         _git_summary(ws_dir),
+        _detect_swarm_worktree(ws_dir),
         _manifest_summary(ws_dir, top_names),
         _shallow_tree(ws_dir, top_entries),
         _detect_oversized_rules(ws_dir),

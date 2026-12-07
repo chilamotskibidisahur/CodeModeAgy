@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.2.1 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.3.0 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.2.1", init
+    assert init["result"]["serverInfo"]["version"] == "3.3.0", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -98,7 +98,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.2.1' in h[2] for h in hits), hits\n"
+                    "assert any('3.3.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -1071,14 +1071,90 @@ def main():
         assert open(heavy_mcp, "r", encoding="utf-8").read() == before_raw
         print("auto mode + read-only SessionStart eager-risk: OK")
 
+        # 29. v3.3.0: Swarm concurrent worktree auto-isolation on colliding 'default' session
+        wt_a = os.path.join(tmpdir, "wt_alpha")
+        wt_b = os.path.join(tmpdir, "wt_beta")
+        os.makedirs(wt_a, exist_ok=True)
+        os.makedirs(wt_b, exist_ok=True)
+        # Warm default on wt_a first
+        r_wa0 = rpc(40, "tools/call", {"name": "py_exec", "arguments": {"cwd": wt_a, "code": "owner = 'ALPHA'\nprint(owner)"}})
+        assert r_wa0["result"]["isError"] is False and "ALPHA" in r_wa0["result"]["content"][0]["text"], r_wa0
+        # Send two concurrent calls on 'default' from different worktrees without passing session
+        t_sw = time.perf_counter()
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": 41, "method": "tools/call",
+            "params": {"name": "py_exec", "arguments": {"cwd": wt_a, "code": "import time, os\ntime.sleep(0.35)\nprint('A_DONE', owner, os.path.basename(os.getcwd()))"}},
+        }) + "\n")
+        proc.stdin.flush()
+        time.sleep(0.06)
+        proc.stdin.write(json.dumps({
+            "jsonrpc": "2.0", "id": 42, "method": "tools/call",
+            "params": {"name": "py_exec", "arguments": {"cwd": wt_b, "code": "import os\nprint('B_DONE', 'owner' not in globals(), os.path.basename(os.getcwd()))"}},
+        }) + "\n")
+        proc.stdin.flush()
+        sw_res = {}
+        for _ in range(2):
+            m = json.loads(proc.stdout.readline())
+            sw_res[m["id"]] = m["result"]["content"][0]["text"]
+        sw_elapsed = time.perf_counter() - t_sw
+        assert "A_DONE ALPHA wt_alpha" in sw_res[41], sw_res[41]
+        assert "B_DONE True wt_beta" in sw_res[42] and "[swarm] auto-isolated" in sw_res[42], sw_res[42]
+        assert sw_elapsed < 1.2, f"Expected parallel swarm isolation, took {sw_elapsed:.2f}s"
+        print("swarm concurrent worktree auto-isolation: OK (%.2fs)" % sw_elapsed)
+
+        # 30. v3.3.0: Swarm 16-session pool with safe LRU idle eviction
+        for si in range(17):
+            rs = rpc(50 + si, "tools/call", {"name": "py_exec", "arguments": {"session": "sw_%02d" % si, "code": "print(%d)" % si}})
+            assert rs["result"]["isError"] is False and str(si) in rs["result"]["content"][0]["text"], (si, rs)
+        rpc(70, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        print("swarm 17-session LRU eviction: OK")
+
+        # 31. v3.3.0: Swarm git worktree detection in session_start.py
+        wt_branch_dir = os.path.join(tmpdir, "worker_ui_wt")
+        subprocess.run(["git", "worktree", "add", "-q", "-b", "swarm-ui-wt", wt_branch_dir], cwd=drepo, check=True)
+        try:
+            wh = subprocess.run(
+                [sys.executable, "-u", os.path.join(BASE, "session_start.py")],
+                input=json.dumps({"workspaceDir": wt_branch_dir}),
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10,
+            )
+            assert wh.returncode == 0 and "Swarm worktree:" in wh.stdout and "session=" in wh.stdout, (wh.stdout, wh.stderr)
+            wh_msg = json.loads(wh.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            assert len(wh_msg.encode("utf-8")) <= 1500, len(wh_msg.encode("utf-8"))
+        finally:
+            subprocess.run(["git", "worktree", "remove", "--force", wt_branch_dir], cwd=drepo, capture_output=True)
+        print("swarm worktree startup hint: OK")
+
+        # 32. v3.3.0: Self-contained plugin sandbox CLI (diff, search --stdin, slices shorthand, edits --stdin --best-effort)
+        bundled_cli = os.path.join(fake_home, ".gemini", "config", "plugins", "code-mode", "cm_helpers.py")
+        bundled_hook = os.path.join(fake_home, ".gemini", "config", "plugins", "code-mode", "session_start.py")
+        assert os.path.isfile(bundled_cli) and os.path.isfile(bundled_hook), (bundled_cli, bundled_hook)
+        c_diff = subprocess.run([sys.executable, "-u", bundled_cli, "--cwd", drepo, "diff", "--stat-only"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        assert c_diff.returncode == 0 and "CombatAnimationService.luau" in c_diff.stdout and "diff --git" not in c_diff.stdout, (c_diff.stdout, c_diff.stderr)
+        c_search = subprocess.run(
+            [sys.executable, "-u", bundled_cli, "--cwd", drepo, "search", "--stdin"],
+            input=json.dumps([{"type": "text", "pattern": "NEW_COMBAT_ANIM_320"}]),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+        )
+        assert c_search.returncode == 0 and "CombatAnimationService.luau" in c_search.stdout, (c_search.stdout, c_search.stderr)
+        c_slice = subprocess.run([sys.executable, "-u", bundled_cli, "--cwd", drepo, "slices", "CombatAnimationService.luau:1-3"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
+        assert c_slice.returncode == 0 and "NEW_COMBAT_ANIM_320" in c_slice.stdout, (c_slice.stdout, c_slice.stderr)
+        c_edit = subprocess.run(
+            [sys.executable, "-u", bundled_cli, "--cwd", drepo, "edits", "--stdin", "--dry-run", "--best-effort"],
+            input=json.dumps([{"path": "alpha.py", "old": "return 111", "new": "return 222"}]),
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+        )
+        assert c_edit.returncode == 0 and "DRY-RUN" in c_edit.stdout, (c_edit.stdout, c_edit.stderr)
+        print("self-contained plugin sandbox CLI: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(37, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
+        rpc(71, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.2.1 CHECKS PASSED")
+    print("ALL V3.3.0 CHECKS PASSED")
 
 
 if __name__ == "__main__":

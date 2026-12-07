@@ -284,6 +284,14 @@ def install_plugin(pref_mode="auto", effective_mode="eager"):
         shutil.copytree(PLUGIN_DIR, backup)
         print("Backed up plugin:", backup)
     shutil.copytree(PLUGIN_SRC, PLUGIN_DIR, dirs_exist_ok=True)
+    # Bundle cm_helpers.py + session_start.py directly inside the plugin directory so
+    # Terminal Sandbox & Swarm subagents can invoke the CLI & hook from ~/.gemini/config/plugins/code-mode/.
+    plugin_helpers = os.path.join(PLUGIN_DIR, "cm_helpers.py")
+    plugin_hook_script = os.path.join(PLUGIN_DIR, "session_start.py")
+    if os.path.isfile(HELPERS):
+        shutil.copy2(HELPERS, plugin_helpers)
+    if os.path.isfile(SESSION_START):
+        shutil.copy2(SESSION_START, plugin_hook_script)
     # Use bare `python` when available on PATH so hooks.json works identically in CMD, PowerShell, and Git Bash.
     if shutil.which("python"):
         py_cmd = "python"
@@ -291,7 +299,8 @@ def install_plugin(pref_mode="auto", effective_mode="eager"):
         py_cmd = PYTHON
     else:
         py_cmd = "python"
-    hook_cmd = '%s -u "%s"' % (py_cmd, SESSION_START.replace("\\", "/"))
+    hook_target = plugin_hook_script if os.path.isfile(plugin_hook_script) else SESSION_START
+    hook_cmd = '%s -u "%s"' % (py_cmd, hook_target.replace("\\", "/"))
     hooks_payload = {
         "code-mode-snapshot": {
             "SessionStart": [
@@ -415,8 +424,19 @@ def do_doctor():
 
     plugin_rules = os.path.join(PLUGIN_DIR, "rules", "AGENTS.md")
     plugin_hooks = os.path.join(PLUGIN_DIR, "hooks.json")
+    plugin_cli = os.path.join(PLUGIN_DIR, "cm_helpers.py")
     check(os.path.isfile(plugin_rules), "Antigravity plugin rules", plugin_rules)
     check(os.path.isfile(plugin_hooks), "Antigravity SessionStart hooks.json", plugin_hooks)
+    cli_ok = False
+    cli_detail = "missing — run --write to bundle sandbox CLI"
+    if os.path.isfile(plugin_cli):
+        try:
+            cp = subprocess.run([PYTHON, "-u", plugin_cli, "--help"], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=5)
+            cli_ok = cp.returncode == 0 and "CodeModeAgy CLI" in cp.stdout
+            cli_detail = plugin_cli if cli_ok else (cp.stderr.strip() or "exit %d" % cp.returncode)
+        except Exception as exc:
+            cli_detail = str(exc)
+    check(cli_ok, "Bundled plugin sandbox CLI (cm_helpers.py)", cli_detail)
 
     assessment = assess_host_mcp_pressure()
     if assessment["agy_fast_enabled"]:

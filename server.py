@@ -13,22 +13,24 @@ Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.)
 Protocol: MCP stdio, JSON-RPC 2.0 (one JSON message per line).
 """
 import collections
+import hashlib
 import json
 import os
 import re
 import subprocess
 import sys
 import threading
+import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 WORKER_PATH = os.path.join(BASE, "worker.py")
 PYTHON = sys.executable
 MAX_CHARS = 50000
 DEFAULT_MAX_CHARS = 8800
-MAX_SESSIONS = 8
+MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.2.1"
+SERVER_VERSION = "3.3.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -58,6 +60,7 @@ class Worker:
         self.name = name
         self.proc = None
         self.last_cwd = None
+        self.last_used = time.monotonic()
         self.lock = threading.Lock()
         self._stderr_lock = threading.Lock()
         self._stderr_thread = None
@@ -167,6 +170,7 @@ class Worker:
 
     def call(self, code, timeout, cwd=None, max_chars=DEFAULT_MAX_CHARS):
         with self.lock:
+            self.last_used = time.monotonic()
             if cwd:
                 self.last_cwd = cwd
             worker_stale_note = None
@@ -248,16 +252,70 @@ WORKERS_LOCK = threading.Lock()
 SEND_LOCK = threading.Lock()
 
 
+def _detect_worktree_session_id(cwd):
+    """Derive a deterministic, SESSION_RE-safe id for a concurrent Swarm worktree."""
+    abs_cwd = os.path.abspath(cwd)
+    cur = abs_cwd
+    for _ in range(5):
+        dot_git = os.path.join(cur, ".git")
+        if os.path.isfile(dot_git):
+            try:
+                raw = open(dot_git, "r", encoding="utf-8", errors="replace").read(512).strip()
+                m = re.search(r"worktrees[/\\]([^/\\\r\n]+)", raw)
+                if m:
+                    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", m.group(1)).strip("_")
+                    if clean:
+                        return ("wt_" + clean)[:32]
+            except OSError:
+                pass
+            break
+        if os.path.isdir(dot_git):
+            break
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    digest = hashlib.sha1(os.path.normcase(abs_cwd).encode("utf-8", "replace")).hexdigest()[:8]
+    return "wt_" + digest
+
+
+def _maybe_isolate_swarm_default(session, cwd):
+    """If another Swarm worker is actively executing inside 'default' on a different cwd,
+    auto-route this call into a deterministic worktree session to prevent blocking & state drift.
+    """
+    if session != "default" or not cwd:
+        return session, None
+    with WORKERS_LOCK:
+        default_w = WORKERS.get("default")
+    if default_w is None or not default_w.lock.locked() or not default_w.last_cwd:
+        return session, None
+    if os.path.normcase(os.path.abspath(cwd)) == os.path.normcase(os.path.abspath(default_w.last_cwd)):
+        return session, None
+    iso = _detect_worktree_session_id(cwd)
+    note = "[swarm] auto-isolated concurrent worktree into session '%s' (pass session='%s' to persist RAM)." % (iso, iso)
+    return iso, note
+
+
 def get_worker(session):
+    evicted = None
     with WORKERS_LOCK:
         worker = WORKERS.get(session)
         if worker is not None:
+            worker.last_used = time.monotonic()
             return worker, None
         if len(WORKERS) >= MAX_SESSIONS:
-            return None, "Too many active sessions (max %d). Reset one with py_reset." % MAX_SESSIONS
+            # Safe LRU eviction of the oldest idle (unlocked) session
+            idle = [(w.last_used, name != "default", name, w) for name, w in WORKERS.items() if not w.lock.locked()]
+            idle.sort(key=lambda item: (0 if item[1] else 1, item[0]))
+            if not idle:
+                return None, "Too many busy sessions (max %d concurrent). Wait or reset one with py_reset." % MAX_SESSIONS
+            _, _, ev_name, evicted = idle[0]
+            del WORKERS[ev_name]
         worker = Worker(name=session)
         WORKERS[session] = worker
-        return worker, None
+    if evicted is not None:
+        evicted.stop()
+    return worker, None
 
 
 def stop_all_workers():
@@ -287,7 +345,7 @@ TOOLS = [
                 },
                 "session": {
                     "type": "string",
-                    "description": "Session name (default 'default').",
+                    "description": "Session name (default 'default'; Swarm workers: pass your worker name).",
                     "default": "default",
                 },
                 "reset": {
@@ -312,8 +370,8 @@ TOOLS = [
     {
         "name": "py_reset",
         "description": (
-            "Reset a Python session (clear variables, imports, and functions; keeps last cwd). "
-            "Pass session='*' to reset all sessions."
+            "Reset a Python session (keeps last cwd). Swarm workers: reset only your own session; "
+            "coordinator may pass session='*' after all workers finish."
         ),
         "inputSchema": {
             "type": "object",
@@ -351,6 +409,10 @@ def do_py_exec(args):
     session, err = _normalize_session(args.get("session"))
     if err:
         return text_result(err, True)
+    session_arg = args.get("session")
+    swarm_note = None
+    if not session_arg or session_arg == "default":
+        session, swarm_note = _maybe_isolate_swarm_default(session, cwd)
     try:
         timeout = float(args.get("timeout") or 60)
     except (TypeError, ValueError):
@@ -370,6 +432,8 @@ def do_py_exec(args):
 
     result = worker.call(code, timeout, cwd, max_chars=max_chars)
     parts = []
+    if swarm_note:
+        parts.append(swarm_note)
     if result.get("worker_note"):
         parts.append(result["worker_note"])
     if result.get("state_note"):
@@ -435,7 +499,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v3.2.1: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
+                    "CodeModeAgy v3.3.0: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
                     "and concurrent checks into one py_exec call (keep 1-2 small <=800-line reads on built-in read_file). "
                     "Preloaded helpers: find_files, grep, fuzzy_files, git (read-only), batch_search, outline, read_slices, "
                     "apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state. "
