@@ -2,67 +2,36 @@
 
 # ⚡ CodeModeAgy
 
-**Zero-dependency persistent Python REPL & batched accelerator MCP for Google Antigravity — 2 tools, 1.5 KB schema, 0 disk spills.**
+**Zero-Dependency Persistent Python REPL, Batched Accelerator & Swarm Engine for Google Antigravity**
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
-[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#install)
-[![Version 3.3.0](https://img.shields.io/badge/version-3.3.0-2ea44f)](#key-features-v330)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#features)
+[![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
+[![Version 3.3.0](https://img.shields.io/badge/version-3.3.0-2ea44f)](#the-2-mcp-tools--18-preloaded-helpers)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md) · [Tiếng Việt](README.vi.md)
+English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Tools & Helpers](#the-2-mcp-tools--18-preloaded-helpers) · [Swarm & Sandbox CLI](#swarm--terminal-sandbox-cli) · [Safety](#policy-compliance--safety) · [FAQ](#faq)
 
 </div>
 
 ---
 
-AI coding agents waste tokens and wall-clock time on serial cloud safety reviews when searching, outlining, editing, and running checks one tool call at a time.
+**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. Instead of exposing 5+ heavy single-purpose tool schemas, it packs **18 preloaded coding helpers** (`.gitignore`-aware batched search, AST & multi-language outlines, forgiving atomic multi-file edits + undo, fair-quota `git_diff_summary`, automatic project `.venv` execution, and concurrent process-tree-killed checks) inside **2 ultra-compact tools** (`py_exec` + `py_reset`), backed by persistent session RAM, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` snapshot hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
 
-**CodeModeAgy `v3.3.0`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
+| Tool Schema Overhead | Real Monorepo Search & Outline | 147-File Mega `git diff` Coverage | Spills & Client Intrusion |
+| :---: | :---: | :---: | :---: |
+| **`2` tools / `1,317 B`**<br>`py_exec` only `1,025 B` (~4× smaller) | **`117.4 ms`** 4-query search (**47×** vs `v2.1`)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
 
-## ✨ Key Features (`v3.3.0`)
+---
 
-* **First-Class Antigravity `/swarm` & Terminal Sandbox Support**:
-  * **16-Session Concurrent Pool with LRU Eviction & Auto-Isolation**: Parallel Swarm workers (`session="<worker-name>"`) run simultaneously in isolated Python processes; even if two workers forget `session` and hit `default` from different worktrees at the same time, `server.py` automatically isolates the colliding worktree into `wt_<name>` with zero RAM/cwd corruption.
-  * **Swarm Worktree Auto-Detection**: `SessionStart` detects git worktrees (`.git` file) and prints the exact `Swarm worktree: <name>` + `session="<name>"` hint in the startup snapshot.
-  * **Self-Contained Plugin Sandbox CLI**: `--write` bundles `cm_helpers.py` + `session_start.py` directly inside `~/.gemini/config/plugins/code-mode/`, so Swarm subagents and sandboxed terminals can run `python ~/.gemini/config/plugins/code-mode/cm_helpers.py search|outline|slices|edits|checks|diff` (`--cwd`, `--stdin`, `--best-effort`, `--stat-only`) even without MCP access!
+## Quick Start
 
-* **Project `.venv` Awareness (`use_venv`, `venv_exec`, `run_checks(..., use_venv=True)`)**: Automatically detects the nearest `.venv`/`venv` and prepends it to `run_checks` subprocesses (`pytest`, `ruff`, `python` just work), or run isolated code inside any project `.venv` via `venv_exec(...)`.
-* **Fast Fair-Quota Git Diff (`git_diff_summary`)**: Uses single-pass `--numstat -z` with compact directory grouping (100% file visibility even on 140+ file mega-diffs), skips diffing bulky lockfiles entirely, supports `stat_only=True`, and fetches fair-quota hunks selectively.
-* **Single-Call Reset & Drift Guard (`py_exec(..., reset=True)`)**: Clear stale session RAM and execute fresh code in one call, with automatic gentle notices when switching repos or accumulating long-lived RAM state.
-* **Actionable `apply_edits` Diagnostics**: Duplicate-match aborts print inline `±1` line context for every match plus a `best_effort=True` tip so multi-file batches recover in 1 turn with zero extra reads.
+**Requirements:** Python `>= 3.8` (no `pip install` needed — 100% Python standard library).  
+**Optional:** [ripgrep (`rg`)](https://github.com/BurntSushi/ripgrep) for faster code search (automatically falls back to `.gitignore`-aware pure Python when absent).
 
-* **Persistent Python REPL + Live Hot-Reload (`py_exec` / `py_reset`)**: Preserves variables, imports, and functions across calls; auto-reloads edited local `.py` modules **and hot-reloads `cm_helpers.py` updates in-place without losing session RAM**; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
-* **Shared-Budget Anti-Spill (`<= 8,800 B`)**: Strips ANSI escape codes and enforces a **shared UTF-8 byte budget** across `stdout + stderr + value` so dual-stream outputs never spill to disk, while preserving full raw streams in `_last_out` / `_last_err` for `grep_out(...)`.
-* **Atomic Multi-File Edits + Auto-Indent + Undo (`apply_edits`, `undo_edits`)**:
-  * Accepts forgiving, natural LLM syntax (`old`/`new`, `target`/`replacement`, flat `{"path": "a.py", "old": "...", "new": "..."}` or `hunks`/`edits`, single dict or `(old, new)` tuples) while validating every hunk & overlap in RAM before touching disk (`0` files modified on error, or `best_effort=True`).
-  * Enforces `cwd` & `.git` write boundaries, preserves `CRLF/LF` + `UTF-8 BOM`, auto-recovers unique `<=50`-line drifts **and uniform indentation shifts**, emits compact `±2`-line diffs, and runs inline `verify`.
-  * Stores bounded pre-edit snapshots in RAM so **`undo_edits()`** reverts multi-file edits (and newly created files) in milliseconds.
-* **`.gitignore`-Aware Batched Search (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Uses `git ls-files -co --exclude-standard` inside Git repos (plus `ripgrep` when installed) to skip ignored build/vendor noise automatically; includes a strict read-only `git()` allowlist.
-* **Multi-Language Outlines & Slices (`outline`, `read_slices`)**: Extracts `[startLine, endLine]` maps for up to 40 files — exact Python `ast` + lexical outlines for TS/JS (routes & tests), Vue/Svelte/HTML, CSS/SCSS, Go, Rust, C#/Java/C++, Lua/Luau, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
-* **Concurrent Checks with Process-Tree Kill (`run_checks`)**: Runs up to 12 independent checks in parallel, bypasses PowerShell cold-start for direct binaries on Windows, kills full process trees (`taskkill /F /T` / `killpg`) on timeout, and head-tail folds failures.
-* **Non-Blocking `SessionStart` Snapshot (`session_start.py`) & Swarm CLI**: Injects a `<=1.5 KB` startup snapshot (including Swarm worktree hints and read-only eager-risk warnings) without hanging on open pipes, bundled alongside the self-contained CLI in `~/.gemini/config/plugins/code-mode/`.
+### One-Command Install (Recommended)
 
-## 📊 4-Way Benchmark (Synthetic + Real Monorepo, Windows 11)
-
-Measured over live MCP stdio JSON-RPC (median of 3 warm runs):
-
-| Benchmark Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
-|---|---:|---:|---:|---:|
-| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **2 / `1,317 B`** (`py_exec` `~1 KB`) | 5 / `5,222 B` |
-| **MCP Cold Start** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
-| **Real 4-query search (455-file Luau/Py monorepo)** | `5,523.9 ms` | `806.1 ms` | **`117.4 ms`** (`4,571 B`) | `164.9 ms` (`8,423 B`) |
-| **Real outline of top 10 `.luau` files (`1.90 MB`)** | ❌ No | `71.9 ms` | **`75.7 ms`** (`1.8×` faster) | `136.3 ms` |
-| **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** | `149.1 ms` |
-| **Indent-shifted edit auto-recovery + `undo_edits()`** | ❌ No | ❌ No | **✅ Yes (`8.5 ms`)** | ❌ No |
-| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,289.1 ms` | `392.3 ms` | **`394.4 ms`** | `412.1 ms` |
-| **Real 147-file mega `git diff` (`+50K/-15K` lines)** | ❌ Spills | `175.9 ms` (`43/144`) | **`473.0 ms` (`144/144` = 100%) / `355.8 ms` (`stat_only`)** | `411.1 ms` (`5/144`) |
-| **Project `.venv` import (`run_checks` / `venv_exec`)** | ❌ Fail | ❌ Fail | **✅ Auto `.venv` (`272 ms`)** | ❌ Fail |
-| **Dual 8KB stdout + 8KB stderr inline bytes** | `16,023 B` *(spills)* | `16,023 B` *(spills)* | **`8,637 B` (0 spill)** | N/A |
-
-## 🚀 Install
-
-### One-Command Install
+Clones/updates `CodeModeAgy`, registers the MCP server in `~/.gemini/config/mcp_config.json` using **safe `--auto` mode**, bundles the self-contained plugin (`AGENTS.md`, `hooks.json`, `cm_helpers.py`, `session_start.py`) into `~/.gemini/config/plugins/code-mode`, and runs `--doctor` live verification:
 
 **Windows (PowerShell):**
 ```powershell
@@ -74,32 +43,325 @@ irm https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/inst
 curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
 ```
 
-### Manual Clone & Setup
+> [!TIP]
+> **Activating in Antigravity Desktop / IDE / CLI:** Restart Antigravity (or reload MCP servers) and open a **New Chat** so the host loads the updated `SessionStart` hook, `AGENTS.md` routing rules, and `code-mode` MCP tools.
+>
+> **Safe `--auto` Eager/Lazy loading (default):** On light setups (`< 8` MCP servers, no `agy-fast` overlap, `< 4` other eager tools), `install_antigravity.py` configures `py_exec` as **`eager`**. On heavy MCP setups (`>= 8` servers or overlapping plugins), it automatically selects **`lazy`** (`call_mcp_tool`) so Antigravity never evicts `py_exec` under `customization_budget` pressure.
 
+<details>
+<summary><b>More installation options (Manual clone, Standalone MCP for Claude Code / Cursor / Codex, Forced Eager/Lazy, Ask Antigravity)</b></summary>
+
+#### Manual Clone & Setup (Any OS)
 ```bash
 git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
 cd CodeModeAgy
-python install_antigravity.py --write
+python install_antigravity.py --write --auto
 python install_antigravity.py --doctor
 ```
 
-Restart Antigravity (or reload MCP servers) and start a new session.
-
-### Safe Auto Eager/Lazy Mode (`tool py_exec is not enabled` Prevention)
-
-Antigravity enforces a shared `customization_budget` across skills, subagents, and eager MCP schemas. By default (`--auto`), `install_antigravity.py --write` inspects your host MCP setup and automatically chooses **`eager`** on light setups (`< 8` MCP servers, no `agy-fast` overlap) or **`lazy`** on heavy setups (`>= 8` MCP servers, `agy-fast` enabled, or `>= 4` other eager tools). In addition, `SessionStart` performs a read-only `< 3 ms` check (never mutating config silently) and warns if you later add enough MCP servers to risk eager eviction:
-
+#### Pin Lazy or Eager Explicitly (Persists Across Updates)
 ```bash
-# Re-evaluate host MCP load automatically (default)
-python install_antigravity.py --write --auto
-
-# Or explicitly pin Lazy / Eager mode
+# Force Lazy mode (immune to Antigravity eager-tool eviction; flat schema = 0 arg corruption)
 python install_antigravity.py --write --lazy
+
+# Force Eager mode (direct mcp_code-mode_py_exec)
 python install_antigravity.py --write --eager
+
+# Or via environment variable with the one-line installer
+CODEMODE_TOOL_LOADING=lazy curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
 ```
 
-You can also set `CODEMODE_TOOL_LOADING=auto|lazy|eager` before running the one-line installer, then open a **New Chat**.
+#### Standalone Pure MCP Server (Claude Code, Cursor, Codex, Generic MCP Hosts)
+Add `server.py` directly to any standard MCP stdio configuration (zero host-specific dependencies):
+```json
+{
+  "mcpServers": {
+    "code-mode": {
+      "command": "python",
+      "args": ["-u", "/path/to/CodeModeAgy/server.py"]
+    }
+  }
+}
+```
 
-## 📄 License
+#### Ask Antigravity Directly
+Paste this prompt into Antigravity:
+```text
+Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git to ~/.gemini/tools/CodeModeAgy, run `python -u ~/.gemini/tools/CodeModeAgy/install_antigravity.py --write --auto`, and verify with `--doctor`.
+```
+
+</details>
+
+---
+
+## How It Works
+
+AI coding agents lose most wall-clock time not to token generation, but to **serial tool round-trips, cloud safety reviews on fragmented calls, oversized raw tool dumps, environment mismatches, and multi-agent collisions**. CodeModeAgy eliminates these bottlenecks directly:
+
+| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v3.3.0`) Eliminates It |
+|---|---|
+| **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `py_exec` call** (cutting `N` serial reviews down to `1`). |
+| **Cold-start repo exploration** | Non-blocking `SessionStart` hook (`<= 1.5 KB`, `~165–190 ms`) injects git status, manifest summary, 2-level tree, Swarm worktree hint, oversized-rule alerts, and read-only eager-risk warnings once per session. |
+| **Token bloat, disk spills & truncated middle diffs** | Strips ANSI and enforces a **shared `<= 8,800 B` UTF-8 inline cap** across `stdout + stderr + value` (full text kept in RAM `_last_out` / `_last_err`). `git_diff_summary()` uses `--numstat -z` directory grouping so **100% of modified code files** stay visible even on 140+ file diffs. |
+| **Broken `.venv` imports & brittle edit schemas** | `run_checks(..., use_venv=True)` auto-detects and prepends the nearest project `.venv`; `venv_exec()` runs directly in the `.venv` Python binary. `apply_edits` accepts `old`/`new` aliases, auto-recovers indent/line drifts, and prints `±1` line context on duplicate matches. |
+| **Multi-agent `/swarm` collisions & Terminal Sandbox blocks** | 16-session LRU pool with automatic concurrent worktree isolation (`wt_<name>`), plus a self-contained CLI bundled inside `~/.gemini/config/plugins/code-mode/cm_helpers.py` that runs inside Terminal Sandbox even when MCP is off. |
+
+### Hybrid Execution Architecture
+
+CodeModeAgy never replaces Antigravity's locally allowlisted `read_file` (**0 ms cloud review**, up to 800 lines / 46 KB). It pairs native fast reads with batched Python execution and a sandbox-safe CLI fallback:
+
+```text
+  1–2 known small files (<= 800 lines)      ──► Built-in read_file (parallel, 0 ms local allowlist)
+  >= 2 searches / outlines / edits / checks ──► CodeModeAgy py_exec (1 MCP call, persistent RAM, auto .venv)
+  Swarm parallel workers (share / branch)   ──► py_exec(session="<worker>", cwd="<worktree>") or auto-isolated wt_*
+  Subagents / Terminal Sandbox (no MCP)     ──► python ~/.gemini/config/plugins/code-mode/cm_helpers.py <cmd>
+  Long interactive shells / visuals / live  ──► Built-in run_command (background) / read_file (images) / live MCPs
+```
+
+### Runtime & Plugin Components
+
+| Component | Path | Role |
+|---|---|---|
+| **MCP Stdio Server** | [server.py](server.py) | Thread-safe JSON-RPC 2.0 server (`py_exec`, `py_reset`), 16-session LRU pool, concurrent Swarm worktree auto-isolation |
+| **Persistent Worker** | [worker.py](worker.py) | Isolated per-session Python REPL, shared `8,800 B` inline budget (`_last_out`/`_last_err`), live hot-reload for local `.py` + `cm_helpers.py`, timeout stack capture |
+| **18 Helpers + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | All preloaded helpers + self-contained CLI (`outline`, `search`, `slices`, `edits`, `checks`, `diff`), bundled into `~/.gemini/config/plugins/code-mode/` |
+| **Startup Snapshot Hook** | [session_start.py](session_start.py) | Non-blocking `SessionStart` hook (`<= 1.5 KB`), Swarm worktree hint, `> 12 KB` rule warning, read-only eager-eviction check |
+| **Routing Rules & Manifest** | [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) · [plugin/plugin.json](plugin/plugin.json) | Compact (`~3.3 KB`) hybrid routing rules for Eager, Lazy, Swarm workers, and Sandbox CLI |
+| **Installer & Diagnostics** | [install_antigravity.py](install_antigravity.py) · [install.ps1](install.ps1) · [install.sh](install.sh) | Safe `--auto` / `--lazy` / `--eager` setup, plugin bundling, backups, and live `--doctor` check |
+
+---
+
+## Benchmarks
+
+All numbers below were measured directly over live **MCP stdio JSON-RPC** on Windows 11 (median of 3 warm runs after warmup; zero synthetic extrapolation).
+
+### 1. Real Production Monorepo Benchmark (100% Read-Only)
+
+Measured on a real multi-language production workspace (`455` tracked files, top 10 `.luau` files totaling **`1,900.6 KB`**, **`147` modified files** / `+50,091 -14,944` lines, real project `.venv` with `PIL` + `anyio`):
+
+| Real-World Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
+|---|---:|---:|---:|---:|
+| **4-query search** (regex + count + fuzzy + `git status`) | `5,523.9 ms` *(47× slower)* | `806.1 ms` (`6,030 B`) | **`117.4 ms` (`4,571 B`)** *(29% faster, 46% fewer bytes)* | `164.9 ms` (`8,423 B`) |
+| **Outline top 10 `.luau` files (`1.90 MB` real code)** | ❌ No | `71.9 ms` (`181` sym) | **`75.7 ms` (`7,477 B`)** *(**1.8× faster**)* | `136.3 ms` (`8,409 B`) |
+| **Read 4 slices across 4 huge `.luau` files** | ❌ No | — | `19.1 ms` (`6,324 B`) | **`8.6 ms`** (`8,450 B`) |
+| **147-file mega `git diff HEAD` (`+50K/-15K` lines)** | ❌ Spills | `175.9 ms` (`43/144` files) | **`473.0 ms` (`144/144` = 100%)**<br>**`355.8 ms` (`stat_only`, 100%)** | `411.1 ms` (**`5/144`** files) |
+| **Import `PIL, anyio` inside project `.venv`** | ❌ Fail | ❌ Fail | **✅ PASS (`272.4 ms` auto-`.venv` / `321.2 ms` `venv_exec`)** | ❌ Fail |
+| **`SessionStart` hook (`195` dirty entries + eager-risk check)** | ❌ No | `163.2 ms` (`1,500 B`) | `165.4 ms` (`1,500 B`) | **`150.1 ms`** (`1,490 B`) |
+| **Dry-run edit on `417 KB` Luau + duplicate-match diagnostics** | ❌ No | No context | **`56.6 ms`** dry-run / **`51.4 ms`** inline `±1` ctx + `best_effort` tip | No context |
+
+### 2. Reproducible 4-Way Synthetic Benchmark
+
+Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noise files + `28 KB` `package-lock.json` diff + isolated `.venv`):
+
+| Synthetic Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
+|---|---:|---:|---:|---:|
+| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **2 / `1,317 B`** (`py_exec` `1,025 B` in `v3.3`) | 5 / `5,222 B` *(~4× larger)* |
+| **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
+| **4-query search (600 `.gitignore`d noise files)** | `133.0 ms` *(❌ leaks noise)* | `92.0 ms` *(✅ clean)* | **`81.4 ms`** *(✅ clean)* | `73.7 ms` *(✅ clean)* |
+| **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** *(34% faster)* | `149.1 ms` |
+| **Indent-shifted edit auto-recovery + `undo_edits()`** | ❌ No | ❌ No | **✅ Yes (`8.5 ms`)** | ❌ No |
+| **4 concurrent checks (3 pass + 1 ANSI fail)** | `1,289.1 ms` *(serial)* | `392.3 ms` | **`394.4 ms`** *(3.27× vs `v2.1`)* | `412.1 ms` |
+| **Dual 8 KB `stdout` + 8 KB `stderr` inline bytes** | `16,023 B` *(❌ spills)* | `16,023 B` *(❌ spills)* | **`8,637 B`** *(✅ 0 spill)* | N/A |
+| **Reset RAM + run fresh code** | 2 MCP calls | 2 MCP calls | **1 MCP call (`reset=True`)** | N/A |
+
+<details>
+<summary><b>Fixed prompt overhead breakdown</b></summary>
+
+- `py_exec` + `py_reset` compact MCP schemas: **`~1.35 KB`** (`py_exec` alone is `1,025 B`, well under Antigravity's `1,280 B` per-tool eager budget; in `lazy` mode, **0 B** eager budget is consumed).
+- `plugin/rules/AGENTS.md`: **`~3.3 KB`** (concise routing table + signatures, well under Antigravity's `12 KB` rule cap).
+- `SessionStart` workspace snapshot: **`<= 1.5 KB`** (injected once per session).
+
+</details>
+
+---
+
+## The 2 MCP Tools & 18 Preloaded Helpers
+
+| Task | Preferred Tool | Why |
+|---|---|---|
+| **Read `1–2` small files (`<= 800` lines) or known line ranges** | Built-in `read_file` (parallel) | Locally allowlisted (**0 ms cloud review**, 46 KB inline) |
+| **`>= 2` searches (`text`/`regex`/`glob`/`fuzzy`/read-only `git`/diff)** | `py_exec`: `batch_search`, `grep`, `fuzzy_files`, `git`, `git_diff_summary` | `.gitignore`-aware, 1 call, fair-quota diff never drops middle files |
+| **Map unknown large files (`> 800` lines) or `>= 3` files** | `py_exec`: `outline`, `read_slices` | True Python `ast` + 15+ languages without full-file dumps |
+| **`>= 2` hunks/files in one turn, or edit + inline `verify`** | `py_exec`: `apply_edits`, `undo_edits` | Forgiving `old`/`new`, atomic or `best_effort=True`, indent auto-recovery |
+| **`>= 2` independent build/lint/test commands or `.venv` scripts** | `py_exec`: `run_checks`, `use_venv`, `venv_exec` | Concurrent pool, auto-activates nearest `.venv`, kills process trees on timeout |
+| **Clear stale RAM + run new task in 1 turn** | `py_exec(..., reset=True)` (or `py_reset`) | Drops stale globals without spending an extra round-trip |
+
+### Preloaded Helper Highlights
+
+1. **Search & Fair-Quota Git (`batch_search`, `grep`, `find_files`, `fuzzy_files`, `git`, `git_diff_summary`)**
+   - Uses `rg --hidden` + `git ls-files -co --exclude-standard -z` with pure-Python fallback so `.gitignore` rules are always respected identically across OSes.
+   - `git()` enforces a strict read-only subcommand allowlist and hardened flags (`-c core.fsmonitor=false`, `GIT_OPTIONAL_LOCKS=0`).
+   - `git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, stat_only=False)` scans `--numstat -z`, groups paths by directory on large diffs (`> 25` files), skips diffing bulky lockfiles (`package-lock.json`, `*.lock`, `*.min.js`, `_audit_snapshot/*`), and water-fills remaining byte budget fairly across code files.
+2. **AST & Multi-Language Outlines + Slices (`outline`, `read_slices`)**
+   - Real Python `ast` parsing for `.py`, plus lightweight lexical outliners for TypeScript/JavaScript, Vue/Svelte/HTML, CSS/SCSS, Luau/Lua, Go, Rust, C/C++/C#/Java, GDScript, Shell/PowerShell, Markdown, JSON/YAML/TOML.
+3. **Forgiving Atomic Multi-File Edits & Undo (`apply_edits`, `undo_edits`)**
+   - Accepts natural LLM shapes: flat `{"path": "a.py", "old": "...", "new": "..."}`, multi-hunk `hunks`/`edits`/`changes`, `target`/`old`/`old_str`/`search`, `replacement`/`new`/`new_str`/`replace`, `(old, new)` tuples, or `{path: hunks}` dicts.
+   - Atomic RAM pre-validation (0 files modified on error) or `best_effort=True`; preserves CRLF/LF + UTF-8 BOM + permissions; auto-recovers `<= 50`-line drifts and shifted indentation; prints inline `±1` line context on duplicate matches; reverts instantly via `undo_edits()`.
+4. **Concurrent Checks & Project `.venv` Awareness (`run_checks`, `use_venv`, `venv_exec`)**
+   - `run_checks(..., use_venv=True)` automatically discovers the nearest `.venv`/`venv`, prepends its `Scripts`/`bin` folder to `PATH` (including unwrapped direct binaries on Windows), strips ANSI, and kills full process trees (`taskkill /F /T` / `os.killpg`) on timeout.
+   - `use_venv(path)` activates `PATH`/`VIRTUAL_ENV` and checks Python minor compatibility before adding `site-packages`; `venv_exec(code, venv=...)` executes directly inside the `.venv` Python binary (safe for C-extensions across Python versions).
+5. **Persistent RAM, Live Hot-Reload & Zero-Spill Budget (`state`, `grep_out`, `read_json`, `tree`, `strip_ansi`)**
+   - Variables, parsed JSON, and imports persist across calls; edited local `.py` modules **and `cm_helpers.py` itself** hot-reload automatically without wiping session RAM.
+   - Shared `8,800 B` UTF-8 inline cap across `stdout + stderr + value` guarantees 0 disk spills while keeping full untruncated logs in `_last_out` / `_last_err` (filterable via `grep_out(...)`).
+
+<details>
+<summary><b>Example <code>py_exec</code> snippets</b></summary>
+
+**1. Batched search + fair-quota diff in 1 call:**
+```python
+print(batch_search([
+    {"type": "regex", "pattern": r"def\s+handle_", "file_type": "py", "output_mode": "files_with_matches"},
+    {"type": "fuzzy", "pattern": "AuthService"},
+    {"type": "git", "pattern": "status --short"},
+]))
+print(git_diff_summary("HEAD", stat_only=True))
+```
+
+**2. Atomic multi-file edit + inline verification in 1 call:**
+```python
+print(apply_edits([
+    {"path": "src/a.py", "old": "TIMEOUT = 30", "new": "TIMEOUT = 60"},
+    {"path": "src/b.py", "hunks": [("old_fn()", "new_fn()")], "start_line": 10, "end_line": 35},
+], verify="pytest -q"))
+```
+
+**3. Run project `.venv` checks + isolated `.venv` snippet in 1 call:**
+```python
+print(venv_exec("import PIL, anyio; print(PIL.__version__)"))
+print(run_checks(["pytest -q", "ruff check ."]))
+```
+
+</details>
+
+---
+
+## Swarm & Terminal Sandbox CLI
+
+`CodeModeAgy v3.3.0` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
+
+1. **16-Session Concurrent Pool with Safe LRU Eviction (`server.py`):** Up to 16 parallel worker sessions run concurrently on separate threads and isolated Python subprocesses. When full, the oldest idle session is evicted automatically instead of failing with `Too many active sessions`.
+2. **Automatic Collision Isolation on `default`:** Even if two Swarm workers forget to pass `session="<worker-name>"` and invoke `py_exec` simultaneously from two different worktrees, `server.py` detects the live collision and auto-routes the second worker into a deterministic `wt_<worktree>` session — zero blocking, zero cross-worktree `cwd`/RAM corruption.
+3. **Automatic Swarm Worktree Hints (`session_start.py`):** Detects git worktrees (`.git` pointer file) and injects `Swarm worktree: <name> (pass session='<name>' + cwd on py_exec for parallel isolation)` into `[code-mode startup snapshot]`.
+4. **Self-Contained Plugin Sandbox CLI (`~/.gemini/config/plugins/code-mode/cm_helpers.py`):** `--write` bundles `cm_helpers.py` and `session_start.py` directly inside Antigravity's official plugin directory so Swarm subagents and sandboxed `run_command` shells can execute all core tools even if MCP is disabled or evicted:
+
+```bash
+# Symbol outlines
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py outline src/app.py src/service.ts
+
+# Batched search (supports --cwd and --stdin to avoid shell quoting issues)
+echo '[{"type":"text","pattern":"TODO"}]' | python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo search --stdin
+
+# Targeted line slices (JSON or shorthand path:start-end)
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo slices src/app.py:1-40,120-150
+
+# Atomic multi-file edits from stdin
+cat edits.json | python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo edits --stdin --best-effort --verify "pytest -q"
+
+# Concurrent checks (auto-activates nearest .venv)
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo checks "pytest -q" "ruff check ."
+
+# Fair-quota git diff summary
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --stat-only
+```
+
+---
+
+## Day-to-Day CLI Reference & Configuration
+
+| Task | Command |
+|---|---|
+| **Install / update (safe `--auto` mode)** | `python install_antigravity.py --write --auto` |
+| **Switch to Lazy mode (immune to eager eviction)** | `python install_antigravity.py --write --lazy` |
+| **Switch to Eager mode (direct `mcp_code-mode_py_exec`)** | `python install_antigravity.py --write --eager` |
+| **Full health check (schema size, sandbox CLI, conflicts, live RPC)** | `python install_antigravity.py --doctor` |
+| **Dry run (preview JSON snippet without writing)** | `python install_antigravity.py` |
+| **Clean uninstall (backs up config & plugin first)** | `python install_antigravity.py --uninstall` |
+
+### Safe `--auto` Eager/Lazy Mode (`tool py_exec is not enabled` Prevention)
+
+Antigravity enforces a shared token budget (`customization_budget`) across skills, subagents, and eager MCP schemas. When exceeded, Antigravity **evicts** eager tools (`tool py_exec is not enabled for server code-mode`) while keeping lazy tools active.
+
+- **Install-time auto-selection (`--auto`, default):** Scans global + enabled plugin MCP configs. Chooses **`eager`** on light setups (`< 8` MCP servers, no `agy-fast`, `< 4` other eager tools) and **`lazy`** on heavy setups (`>= 8` MCP servers, `agy-fast` enabled, or `>= 4` other eager tools). Because `py_exec` has a **100% flat schema (`code: string`)**, Lazy mode via `call_mcp_tool` has **zero nested-JSON argument corruption** and consumes **0 B** of eager budget.
+- **Session-start read-only monitor (`< 3 ms`):** Never silently edits `mcp_config.json`. If `py_exec` is still `eager` after you later install more MCP servers, `[code-mode startup snapshot]` emits a single `[code-mode eager-risk]` notice reminding you to run `python install_antigravity.py --write --auto`.
+
+<details>
+<summary><b>Environment variables</b></summary>
+
+| Environment Variable | Values / Default | Purpose |
+|---|---|---|
+| `CODEMODE_TOOL_LOADING` | `auto` (default) \| `eager` \| `lazy` | Overrides tool loading mode during `install_antigravity.py --write` |
+| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` to write outside `cwd` (blocked by default, including symlink escapes & `.git`) |
+| `PYTHONUTF8` | `1` (set automatically in workers) | Ensures consistent UTF-8 I/O on Windows consoles & pipes |
+
+</details>
+
+---
+
+## Policy Compliance & Safety
+
+- **Official interfaces only:** Uses standard Antigravity extension surfaces (`mcp_config.json`, `plugin.json`, `hooks.json`, `rules/AGENTS.md`) and standard MCP stdio JSON-RPC `2025-06-18`. Zero client binary patching or safety-check bypassing.
+- **Workspace write boundary & `.git` guard:** `apply_edits` enforces writes inside `cwd` by default (resolving symlinks and blocking `../`, outside absolute paths, and both `.git/` directories and `.git` worktree pointer files).
+- **Hardened read-only `git`:** `git()` and `git_diff_summary()` allow only read-only subcommands with `GIT_OPTIONAL_LOCKS=0`, `-c core.fsmonitor=false`, `-c protocol.ext.allow=never`, and reject option injection.
+- **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero background network auto-updates, zero data sent to external servers, and zero per-step blocking hooks (`SessionStart` fails open cleanly).
+
+---
+
+## FAQ
+
+<details>
+<summary><b>Why 2 Python tools (<code>py_exec</code> + <code>py_reset</code>) instead of 5 separate MCP tools?</b></summary>
+
+Exposing 18 composable helpers inside a persistent Python session cuts per-turn MCP schema overhead by **~4×** (`1,317 B` vs `5,222 B`), keeps `py_exec` under Antigravity's `1,280 B` per-tool eager cap, avoids nested-JSON argument corruption in Lazy mode, and lets the agent combine search + AST parsing + data transformation + atomic edits + verification in a single round-trip while keeping intermediate results in RAM.
+
+</details>
+
+<details>
+<summary><b>Why did Antigravity report <code>tool py_exec is not enabled for server code-mode</code>?</b></summary>
+
+When many MCP servers and skills are active simultaneously (or when `agy-fast` is enabled alongside `code-mode`), Antigravity's `customization_budget` evicts eager MCP tools instead of demoting them to lazy. Fix it permanently in 1 command:
+
+```bash
+python install_antigravity.py --write --auto   # or --lazy
+```
+Then open a **New Chat**.
+
+</details>
+
+<details>
+<summary><b>Should I run <code>CodeModeAgy</code> and <code>agy-fast</code> at the same time?</b></summary>
+
+No — running both simultaneously doubles eager-budget pressure, triggers duplicate `SessionStart` hooks, and injects competing `AGENTS.md` routing rules. Pick one for daily work; if you ever need both installed, disable one plugin or switch `CodeModeAgy` to `--lazy`.
+
+</details>
+
+<details>
+<summary><b>Does <code>CodeModeAgy</code> replace built-in <code>read_file</code> or <code>edit_file</code>?</b></summary>
+
+No — it complements them. Built-in `read_file` hits Antigravity's local 0 ms allowlist, so `AGENTS.md` keeps `1–2` small file reads (`<= 800` lines) and image inspections on native `read_file`, while routing batched searches, large-file outlines, multi-file edits + `verify`, concurrent `.venv` checks, and stateful analysis to `py_exec`.
+
+</details>
+
+<details>
+<summary><b>How do parallel <code>/swarm</code> workers stay isolated?</b></summary>
+
+Each worker passes `session="<worker-name>"` (hinted automatically by `SessionStart` for git worktrees) and its own `cwd` — running concurrently in separate Python processes (up to 16 LRU-evicted sessions). Even if two workers accidentally share `default` across different worktrees at the same instant, `server.py` auto-isolates the colliding worktree into `wt_<name>`. Workers should use `reset=True` on `py_exec` (or `py_reset(session="<name>")`) rather than `session="*"`.
+
+</details>
+
+---
+
+## Development & Verification
+
+```bash
+# Run full 32-group MCP JSON-RPC, Swarm, .venv, diff & sandbox CLI test suite
+python -u test_client.py
+
+# Verify local installation, schema budget, sandbox CLI & live handshake
+python -u install_antigravity.py --doctor
+```
+
+GitHub Actions CI validates every push across a **6-job matrix** (`ubuntu-latest`, `macos-latest`, `windows-latest` × Python `3.10` & `3.12`), running both `test_client.py` and `install_antigravity.py --write && --doctor`.
+
+## License
 
 MIT License — see [LICENSE](LICENSE).
