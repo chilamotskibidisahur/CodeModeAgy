@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.1 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.1.1 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.1.0", init
+    assert init["result"]["serverInfo"]["version"] == "3.1.1", init
 
     tools = [t["name"] for t in rpc(2, "tools/list")["result"]["tools"]]
     print("tools:", tools)
@@ -94,7 +94,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.1.0' in h[2] for h in hits), hits\n"
+                    "assert any('3.1.1' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -780,6 +780,88 @@ def main():
         )
         assert cm_cli.returncode == 0 and "class AlphaService" in cm_cli.stdout, cm_cli.stdout + cm_cli.stderr
 
+        # 21. v3.1.1: Forgiving apply_edits aliases (flat old/new, single dict, file/edits/search/replace, tuple, map, conflict check)
+        r_alias = rpc(
+            29,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "code": (
+                        "# 21a: Flat single dict (no outer list, no hunks wrapper, old/new keys)\n"
+                        "a1 = apply_edits({'path': 'src/new_file.py', 'old': 'VALUE = 456', 'new': 'VALUE = 700'})\n"
+                        "assert a1.ok and 'VALUE = 700' in open('src/new_file.py').read(), a1\n"
+                        "# 21b: file + edits + (old, new) tuple + search/replace\n"
+                        "a2 = apply_edits([\n"
+                        "  {'file': 'src/new_file.py', 'edits': [('VALUE = 700', 'VALUE = 800')]},\n"
+                        "  {'filePath': 'README.md', 'changes': [{'search': 'Hello', 'replace': 'Hi there'}]},\n"
+                        "])\n"
+                        "assert a2.ok and 'VALUE = 800' in open('src/new_file.py').read() and 'Hi there' in open('README.md').read(), a2\n"
+                        "# 21c: Dict mapping {path: [(old, new)]} + undo_edits()\n"
+                        "a3 = apply_edits({'src/new_file.py': [('VALUE = 800', 'VALUE = 900')]})\n"
+                        "assert a3.ok and 'VALUE = 900' in open('src/new_file.py').read(), a3\n"
+                        "u3 = undo_edits()\n"
+                        "assert u3.ok and 'VALUE = 800' in open('src/new_file.py').read(), u3\n"
+                        "# 21d: Conflicting target vs old produces clear hint\n"
+                        "a_bad = apply_edits([{'path': 'src/new_file.py', 'target': 'A', 'old': 'B', 'new': 'C'}])\n"
+                        "assert not a_bad.ok and 'Conflicting' in a_bad and 'apply_edits(' in a_bad, a_bad\n"
+                        "print('ALIASES_OK')\n"
+                    ),
+                },
+            },
+        )
+        assert r_alias["result"]["isError"] is False and "ALIASES_OK" in r_alias["result"]["content"][0]["text"], r_alias
+
+        # 22. v3.1.1: Live zero-data-loss hot-reload of cm_helpers.py inside an already-open session
+        hot_dir = os.path.join(tmpdir, "hot_srv")
+        os.makedirs(hot_dir, exist_ok=True)
+        for fn in ("server.py", "worker.py", "cm_helpers.py"):
+            _shutil.copy2(os.path.join(BASE, fn), os.path.join(hot_dir, fn))
+        hot_proc = subprocess.Popen(
+            [sys.executable, "-u", os.path.join(hot_dir, "server.py")],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+        )
+        try:
+            def hot_rpc(rid, method, params=None):
+                m = {"jsonrpc": "2.0", "id": rid, "method": method}
+                if params is not None:
+                    m["params"] = params
+                hot_proc.stdin.write(json.dumps(m) + "\n")
+                hot_proc.stdin.flush()
+                return json.loads(hot_proc.stdout.readline())
+
+            hot_rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "hot"}})
+            h1 = hot_rpc(2, "tools/call", {"name": "py_exec", "arguments": {"code": "ram_keep = [10, 20, 30]\nprint('HOT_INIT', sum(ram_keep))"}})
+            assert "HOT_INIT 60" in h1["result"]["content"][0]["text"], h1
+
+            # Append a new helper to hot_dir/cm_helpers.py and bump mtime while hot_proc worker stays alive!
+            hot_cm = os.path.join(hot_dir, "cm_helpers.py")
+            cm_src = open(hot_cm, "r", encoding="utf-8").read()
+            cm_src = cm_src.replace(
+                '"strip_ansi": strip_ansi,',
+                '"strip_ansi": strip_ansi,\n        "live_ping": lambda: "PONG_LIVE_311",',
+            )
+            with open(hot_cm, "w", encoding="utf-8") as fh:
+                fh.write(cm_src)
+            st_cm = os.stat(hot_cm)
+            os.utime(hot_cm, (st_cm.st_atime, st_cm.st_mtime + 3.0))
+
+            h2 = hot_rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "print(live_ping(), sum(ram_keep))"}})
+            t_h2 = h2["result"]["content"][0]["text"]
+            assert h2["result"]["isError"] is False and "[reloaded] cm_helpers" in t_h2 and "PONG_LIVE_311 60" in t_h2, t_h2
+            hot_rpc(4, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        finally:
+            try:
+                hot_proc.stdin.close()
+                hot_proc.wait(timeout=5)
+            except Exception:
+                hot_proc.kill()
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
         rpc(25, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
 
@@ -787,7 +869,7 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.1 CHECKS PASSED")
+    print("ALL V3.1.1 CHECKS PASSED")
 
 
 if __name__ == "__main__":

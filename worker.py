@@ -49,9 +49,41 @@ cm_helpers.bind_state(STATE, _BUILTIN_NAMES)
 _EXEC_SEQ = 0
 _CACHE_KEYS = []
 _WORKER_FILE = os.path.normcase(os.path.abspath(__file__))
-_HELPERS_FILE = os.path.normcase(os.path.abspath(cm_helpers.__file__))
+_HELPERS_PATH = os.path.abspath(cm_helpers.__file__)
+_HELPERS_FILE = os.path.normcase(_HELPERS_PATH)
 _INTERNAL_FILES = {_WORKER_FILE, _HELPERS_FILE}
 _SKIP_MOD_DIRS = {"site-packages", "dist-packages", ".venv", "venv"}
+try:
+    _HELPERS_MTIME = os.stat(_HELPERS_PATH).st_mtime_ns
+except OSError:
+    _HELPERS_MTIME = None
+
+
+def _hot_reload_helpers_if_updated(reloaded):
+    """Hot-reload `cm_helpers.py` in-place when updated on disk without losing user RAM state."""
+    global cm_helpers, _HELPERS_MTIME
+    if not os.path.isfile(_HELPERS_PATH):
+        return
+    try:
+        cur_mtime = os.stat(_HELPERS_PATH).st_mtime_ns
+    except OSError:
+        return
+    if _HELPERS_MTIME is not None and cur_mtime == _HELPERS_MTIME:
+        return
+    cm_helpers = importlib.reload(cm_helpers)
+    _HELPERS_MTIME = cur_mtime
+    new_helpers = cm_helpers.get_helpers()
+    old_builtins = set(_BUILTIN_NAMES)
+    _HELPERS.clear()
+    _HELPERS.update(new_helpers)
+    _BUILTIN_NAMES.clear()
+    _BUILTIN_NAMES.update(new_helpers.keys())
+    for obsolete in old_builtins - _BUILTIN_NAMES:
+        STATE.pop(obsolete, None)
+    for k, fn in new_helpers.items():
+        STATE[k] = fn
+    cm_helpers.bind_state(STATE, _BUILTIN_NAMES)
+    reloaded.append("cm_helpers")
 
 
 def _build_stdlib_prefixes():
@@ -271,6 +303,7 @@ def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, se
     try:
         if cwd:
             os.chdir(cwd)
+        _hot_reload_helpers_if_updated(reloaded)
         _reload_changed_modules(reloaded)
         _EXEC_SEQ += 1
         filename = "<py_exec_%d>" % _EXEC_SEQ

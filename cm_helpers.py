@@ -890,7 +890,7 @@ def state():
     rows = []
     total = 0
     for k, v in sorted(_STATE_REF.items()):
-        if k.startswith("__") or k in _BUILTIN_NAMES_REF:
+        if k.startswith("__") or k.startswith("_cm_") or k in _BUILTIN_NAMES_REF:
             continue
         sz = _approx_size(v)
         total += sz
@@ -1571,16 +1571,108 @@ def _closest_line_hint(text, target):
     return ""
 
 
+_EDIT_USAGE_HINT = (
+    "Expected e.g. apply_edits([{'path': 'a.py', 'old': '...', 'new': '...'}]) "
+    "or {'path': 'a.py', 'hunks': [{'target': '...', 'replacement': '...'}]}."
+)
+_PATH_ALIASES = ("path", "file", "file_path", "filePath", "filepath", "filename")
+_HUNKS_ALIASES = ("hunks", "edits", "changes", "patches", "replacements")
+_TARGET_ALIASES = ("target", "old", "old_str", "oldText", "old_text", "search", "find")
+_REPLACE_ALIASES = ("replacement", "new", "new_str", "newText", "new_text", "replace", "content")
+
+
+def _pick_alias(d, keys, kind_label, context_label):
+    found_key = None
+    found_val = None
+    for k in keys:
+        if k in d and d[k] is not None:
+            if found_key is not None and d[k] != found_val:
+                raise ValueError(
+                    "Conflicting '%s' and '%s' in %s. %s" % (found_key, k, context_label, _EDIT_USAGE_HINT)
+                )
+            found_key = k
+            found_val = d[k]
+    return found_key, found_val
+
+
+def _normalize_hunk_spec(h, hi, rel_path):
+    ctx = "hunk #%d of %s" % (hi + 1, rel_path)
+    if isinstance(h, (list, tuple)) and len(h) == 2:
+        return {"target": h[0], "replacement": h[1]}
+    if not isinstance(h, dict):
+        raise ValueError("Hunk #%d in %s must be a dict or (old, new) tuple. %s" % (hi + 1, rel_path, _EDIT_USAGE_HINT))
+    _, target = _pick_alias(h, _TARGET_ALIASES, "target", ctx)
+    r_key, replacement = _pick_alias(h, _REPLACE_ALIASES, "replacement", ctx)
+    if r_key is None:
+        # Allow explicit empty replacement if key was present as "", otherwise require a replacement key
+        for k in _REPLACE_ALIASES:
+            if k in h and h[k] == "":
+                r_key, replacement = k, ""
+                break
+    if r_key is None:
+        raise ValueError("Hunk #%d in %s is missing replacement ('new' / 'replacement'). %s" % (hi + 1, rel_path, _EDIT_USAGE_HINT))
+    return {
+        "target": target,
+        "replacement": replacement,
+        "start_line": h.get("start_line", h.get("startLine", h.get("from_line"))),
+        "end_line": h.get("end_line", h.get("endLine", h.get("to_line"))),
+        "replace_all": h.get("replace_all", h.get("replaceAll", h.get("all", False))),
+    }
+
+
+def _normalize_edits_batch(edits):
+    if isinstance(edits, str):
+        try:
+            edits = json.loads(edits)
+        except ValueError:
+            raise ValueError("apply_edits() received a string that is not valid JSON. " + _EDIT_USAGE_HINT)
+    if isinstance(edits, dict):
+        # Single file edit dict if it has a path alias, else {path: hunks_or_create} map
+        if any(k in edits for k in _PATH_ALIASES):
+            edits = [edits]
+        elif edits:
+            mapped = []
+            for p_key, val in edits.items():
+                if isinstance(val, str):
+                    mapped.append({"path": p_key, "create": val})
+                elif isinstance(val, dict):
+                    item = dict(val)
+                    item.setdefault("path", p_key)
+                    mapped.append(item)
+                elif isinstance(val, (list, tuple)):
+                    mapped.append({"path": p_key, "hunks": list(val)})
+                else:
+                    raise ValueError("Invalid edit entry for '%s'. %s" % (p_key, _EDIT_USAGE_HINT))
+            edits = mapped
+    if not isinstance(edits, (list, tuple)) or not edits:
+        raise ValueError("apply_edits() requires a non-empty list of edits. " + _EDIT_USAGE_HINT)
+    out = []
+    for item in edits:
+        if isinstance(item, (list, tuple)) and len(item) == 3:
+            out.append({"path": item[0], "hunks": [{"target": item[1], "replacement": item[2]}]})
+        else:
+            out.append(item)
+    return out
+
+
 def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
     if not isinstance(spec, dict):
-        raise ValueError("Each edit entry must be a dict.")
+        raise ValueError("Each edit entry must be a dict or (path, old, new) tuple. " + _EDIT_USAGE_HINT)
+    _, raw_path = _pick_alias(spec, _PATH_ALIASES, "path", "file edit")
     abs_path, real_target, rel_path = _resolve_safe_write_path(
-        spec.get("path"), cwd_abs, allow_outside_cwd
+        raw_path, cwd_abs, allow_outside_cwd
     )
 
-    # Create / overwrite mode
-    if "create" in spec and spec["create"] is not None:
-        content = str(spec["create"])
+    _, hunks_val = _pick_alias(spec, _HUNKS_ALIASES, "hunks", rel_path)
+    has_inline_target = any(k in spec and spec[k] is not None for k in _TARGET_ALIASES)
+
+    # Create / overwrite mode (accept `create`, or `content` ONLY when not an inline search/replace hunk)
+    create_val = spec.get("create")
+    if create_val is None and not hunks_val and not has_inline_target and "content" in spec:
+        create_val = spec.get("content")
+
+    if create_val is not None:
+        content = str(create_val)
         existed = os.path.exists(abs_path)
         if existed and not bool(spec.get("overwrite", False)):
             raise ValueError("File already exists (pass overwrite=True to replace): %s" % rel_path)
@@ -1629,9 +1721,17 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
             "diff": diff_txt,
         }
 
-    hunks = spec.get("hunks")
+    hunks = hunks_val
+    if hunks is None and has_inline_target:
+        # Flat single-hunk shorthand directly on the file dict: {'path': 'a.py', 'old': '...', 'new': '...'}
+        hunks = [spec]
+    elif isinstance(hunks, dict):
+        hunks = [hunks]
     if not isinstance(hunks, (list, tuple)) or not hunks:
-        raise ValueError("Edit for '%s' requires non-empty 'hunks' or 'create'." % rel_path)
+        raise ValueError(
+            "Edit for '%s' requires 'hunks' (or inline 'old'/'new' or 'create'). %s"
+            % (rel_path, _EDIT_USAGE_HINT)
+        )
     if not os.path.isfile(abs_path):
         raise ValueError("Target file does not exist: %s" % rel_path)
 
@@ -1658,21 +1758,20 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
     spans = []
     shifts = []
 
-    for hi, h in enumerate(hunks):
-        if not isinstance(h, dict):
-            raise ValueError("Hunk #%d in %s must be a dict." % (hi + 1, rel_path))
+    for hi, raw_h in enumerate(hunks):
+        h = _normalize_hunk_spec(raw_h, hi, rel_path)
         target = h.get("target")
         replacement = h.get("replacement", "")
         if not isinstance(target, str) or not target:
-            raise ValueError("Hunk #%d in %s has empty/missing 'target'." % (hi + 1, rel_path))
+            raise ValueError("Hunk #%d in %s has empty/missing 'target'/'old'. %s" % (hi + 1, rel_path, _EDIT_USAGE_HINT))
         if not isinstance(replacement, str):
-            raise ValueError("Hunk #%d in %s has non-string 'replacement'." % (hi + 1, rel_path))
+            raise ValueError("Hunk #%d in %s has non-string 'replacement'/'new'. %s" % (hi + 1, rel_path, _EDIT_USAGE_HINT))
 
         t_norm = target.replace("\r\n", "\n")
         r_norm = replacement.replace("\r\n", "\n")
-        start_line = h.get("start_line", h.get("startLine"))
-        end_line = h.get("end_line", h.get("endLine"))
-        replace_all = bool(h.get("replace_all", h.get("replaceAll", False)))
+        start_line = h.get("start_line")
+        end_line = h.get("end_line")
+        replace_all = bool(h.get("replace_all", False))
 
         win_start, win_end = 0, len(norm)
         bounded = start_line is not None or end_line is not None
@@ -1858,6 +1957,14 @@ def _commit_planned_write(plan):
         raise
 
 
+def _get_undo_stack():
+    stack = _STATE_REF.get("_cm_undo_stack")
+    if stack is None:
+        stack = _UNDO_STACK
+        _STATE_REF["_cm_undo_stack"] = stack
+    return stack
+
+
 def apply_edits(
     edits,
     cwd=None,
@@ -1868,11 +1975,11 @@ def apply_edits(
     verify_timeout=45,
     allow_outside_cwd=False,
 ):
-    """Atomic multi-hunk & multi-file edit helper with workspace boundary, CRLF/BOM preservation,
-    drift auto-recovery, compact diff, and optional inline verify command.
+    """Atomic multi-hunk & multi-file edit helper with forgiving schema aliases (`old`/`new`,
+    `target`/`replacement`, flat or `hunks`), workspace boundary, CRLF/BOM preservation,
+    drift + indent auto-recovery, compact diff, and optional inline verify command.
     """
-    if not isinstance(edits, (list, tuple)) or not edits:
-        raise ValueError("apply_edits() requires a non-empty list of file edit dicts.")
+    edits = _normalize_edits_batch(edits)
     if len(edits) > 50:
         raise ValueError("apply_edits() supports at most 50 files per call (got %d)." % len(edits))
 
@@ -1926,7 +2033,7 @@ def apply_edits(
             except Exception as exc:
                 commit_errors.append((-1, "%s: %s" % (plan["rel_path"], exc)))
         if undo_records and undo_bytes <= _MAX_UNDO_BATCH_BYTES:
-            _UNDO_STACK.append(undo_records)
+            _get_undo_stack().append(undo_records)
     else:
         applied = list(plans)
 
@@ -1989,13 +2096,14 @@ def apply_edits(
 def undo_edits(steps=1):
     """Revert the last `steps` committed `apply_edits()` batches from in-memory snapshot history."""
     n = max(1, int(steps or 1))
-    if not _UNDO_STACK:
+    stack = _get_undo_stack()
+    if not stack:
         return EditResult("[undo_edits] Nothing to undo (history stack is empty).", ok=False)
     restored = []
     batches = 0
     errors = []
-    while batches < n and _UNDO_STACK:
-        records = _UNDO_STACK.pop()
+    while batches < n and stack:
+        records = stack.pop()
         batches += 1
         for rec in reversed(records):
             target_path = rec["real_target"] if os.path.islink(rec["abs_path"]) else rec["abs_path"]

@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#install)
-[![Version 3.1.0](https://img.shields.io/badge/version-3.1.0-2ea44f)](#features)
+[![Version 3.1.1](https://img.shields.io/badge/version-3.1.1-2ea44f)](#key-features-v311)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#features)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -18,14 +18,14 @@
 
 AI coding agents waste tokens and wall-clock time on serial cloud safety reviews when searching, outlining, editing, and running checks one tool call at a time.
 
-**CodeModeAgy `v3.1.0`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, indent-tolerant atomic multi-file edits + undo + verify, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
+**CodeModeAgy `v3.1.1`** solves this with a single zero-dependency Python MCP server (`py_exec` + `py_reset` — only **1.5 KB** tool schema) plus a non-blocking `SessionStart` workspace snapshot hook. Your agent packs `.gitignore`-aware searches, AST symbol outlines, forgiving `old`/`new` indent-tolerant atomic multi-file edits + undo + verify, live helper hot-reload, concurrent tree-killed checks, and stateful RAM analysis into **one call**.
 
-## ✨ Key Features (`v3.1.0`)
+## ✨ Key Features (`v3.1.1`)
 
-* **Persistent Python REPL (`py_exec` / `py_reset`)**: Preserves variables, imports, and functions across calls; auto-reloads edited local `.py` modules; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
+* **Persistent Python REPL + Live Hot-Reload (`py_exec` / `py_reset`)**: Preserves variables, imports, and functions across calls; auto-reloads edited local `.py` modules **and hot-reloads `cm_helpers.py` updates in-place without losing session RAM**; supports named parallel sessions (`session="<name>"`); captures partial stdout + hung call stack on timeout.
 * **Shared-Budget Anti-Spill (`<= 8,800 B`)**: Strips ANSI escape codes and enforces a **shared UTF-8 byte budget** across `stdout + stderr + value` so dual-stream outputs never spill to disk, while preserving full raw streams in `_last_out` / `_last_err` for `grep_out(...)`.
 * **Atomic Multi-File Edits + Auto-Indent + Undo (`apply_edits`, `undo_edits`)**:
-  * Validates every hunk & overlap in RAM before touching disk (`0` files modified on error, or `best_effort=True`).
+  * Accepts forgiving, natural LLM syntax (`old`/`new`, `target`/`replacement`, flat `{"path": "a.py", "old": "...", "new": "..."}` or `hunks`/`edits`, single dict or `(old, new)` tuples) while validating every hunk & overlap in RAM before touching disk (`0` files modified on error, or `best_effort=True`).
   * Enforces `cwd` & `.git` write boundaries, preserves `CRLF/LF` + `UTF-8 BOM`, auto-recovers unique `<=50`-line drifts **and uniform indentation shifts**, emits compact `±2`-line diffs, and runs inline `verify`.
   * Stores bounded pre-edit snapshots in RAM so **`undo_edits()`** reverts multi-file edits (and newly created files) in milliseconds.
 * **`.gitignore`-Aware Batched Search (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Uses `git ls-files -co --exclude-standard` inside Git repos (plus `ripgrep` when installed) to skip ignored build/vendor noise automatically; includes a strict read-only `git()` allowlist.

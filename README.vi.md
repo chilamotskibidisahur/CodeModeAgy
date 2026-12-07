@@ -6,8 +6,8 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt)
-[![Version 3.1.0](https://img.shields.io/badge/version-3.1.0-2ea44f)](#tính-năng-nổi-bật-v310)
-[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v310)
+[![Version 3.1.1](https://img.shields.io/badge/version-3.1.1-2ea44f)](#tính-năng-nổi-bật-v311)
+[![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tính-năng-nổi-bật-v311)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
 [English](README.md) · [Tiếng Việt](README.vi.md)
@@ -16,13 +16,14 @@
 
 ---
 
-**CodeModeAgy `v3.1.0`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic tự căn lề + hoàn tác `undo_edits()`, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
+**CodeModeAgy `v3.1.1`** gói toàn bộ quy trình tìm kiếm tôn trọng `.gitignore`, trích xuất AST symbol outline, sửa nhiều file atomic linh hoạt (`old`/`new`) tự căn lề + hoàn tác `undo_edits()`, tự hot-reload helper không mất biến RAM, chạy build/test song song tự dọn cây tiến trình và phân tích dữ liệu giữ RAM vào **1 MCP server Python thuần duy nhất** (`py_exec` + `py_reset`, schema chỉ **1.5 KB**).
 
-## ✨ Tính năng nổi bật (`v3.1.0`)
+## ✨ Tính năng nổi bật (`v3.1.1`)
 
 * **Ngân sách chung chống tràn spill tuyệt đối (`<= 8,800 B`)**: Tự động xóa mã ANSI và chia sẻ hạn mức `8,800` byte UTF-8 chung giữa `stdout + stderr + value` (tránh tràn file tạm ngay cả khi cả 2 luồng cùng lớn), lưu bản gốc vào `_last_out` / `_last_err` để lọc bằng `grep_out(...)`.
 * **Sửa nhiều file Atomic + Tự căn Indent + Hoàn tác trên RAM (`apply_edits`, `undo_edits`)**:
-  * Kiểm tra toàn bộ hunk & chồng lấn trước khi ghi (`0` file bị sửa khi lỗi, hoặc `best_effort=True`).
+  * Nhận linh hoạt mọi cú pháp tự nhiên của AI (`old`/`new`, `target`/`replacement`, viết phẳng `{"path": "a.py", "old": "...", "new": "..."}` không cần bọc `hunks`, truyền dict đơn hoặc tuple `(old, new)`); kiểm tra toàn bộ hunk & chồng lấn trước khi ghi (`0` file bị sửa khi lỗi, hoặc `best_effort=True`).
+  * Tự động **hot-reload `cm_helpers.py`** ngay trong phiên đang mở mà không làm mất các biến dữ liệu đang lưu trên RAM.
   * Khóa ghi trong `cwd` & chặn `.git`, giữ nguyên `CRLF/LF` + `UTF-8 BOM`, tự cứu lệch dòng (`<=50` dòng) **và tự căn lại khi lệch thụt lề (indent)**, kèm lệnh `verify` ngay sau khi ghi.
   * Lưu lịch sử trước khi sửa trên RAM để gọi **`undo_edits()`** khôi phục tức thì trong vài mili-giây.
 * **Tìm kiếm tôn trọng `.gitignore` (`batch_search`, `grep`, `fuzzy_files`, `git`, `find_files`)**: Tự dùng `git ls-files -co --exclude-standard` trong Git repo để bỏ qua ngay các thư mục rác/build, kèm `git()` khóa cứng chỉ-đọc.

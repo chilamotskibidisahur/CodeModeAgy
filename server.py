@@ -28,7 +28,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 8
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.1.0"
+SERVER_VERSION = "3.1.1"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -62,6 +62,9 @@ class Worker:
         self._stderr_lock = threading.Lock()
         self._stderr_thread = None
         self._stderr_tail = collections.deque(maxlen=30)
+        self._worker_mtime = None
+        self._notified_worker_mtime = None
+        self._has_user_calls = False
 
     def _alive(self):
         return self.proc is not None and self.proc.poll() is None
@@ -110,6 +113,12 @@ class Worker:
         t = threading.Thread(target=self._drain_stderr, args=(self.proc.stderr,), daemon=True)
         t.start()
         self._stderr_thread = t
+        try:
+            self._worker_mtime = os.stat(WORKER_PATH).st_mtime_ns
+        except OSError:
+            self._worker_mtime = None
+        self._notified_worker_mtime = self._worker_mtime
+        self._has_user_calls = False
 
     def _stop_locked(self):
         proc = self.proc
@@ -160,6 +169,21 @@ class Worker:
         with self.lock:
             if cwd:
                 self.last_cwd = cwd
+            worker_stale_note = None
+            if self._alive() and self._worker_mtime is not None:
+                try:
+                    cur_w_mtime = os.stat(WORKER_PATH).st_mtime_ns
+                except OSError:
+                    cur_w_mtime = self._worker_mtime
+                if cur_w_mtime != self._worker_mtime:
+                    if not self._has_user_calls:
+                        self._stop_locked()
+                    elif self._notified_worker_mtime != cur_w_mtime:
+                        self._notified_worker_mtime = cur_w_mtime
+                        worker_stale_note = (
+                            "[note] worker.py updated on disk (cm_helpers auto-reloads live; "
+                            "call py_reset when ready to reload worker core)"
+                        )
             self._start_locked()
             try:
                 payload = {"code": code, "max_chars": max_chars, "timeout": timeout, "session": self.name}
@@ -209,6 +233,10 @@ class Worker:
                 return {"ok": False, "stdout": "", "stderr": "", "error": "Invalid response from Python worker '%s'.%s" % (self.name, tail)}
             if parsed.get("timed_out"):
                 self._stop_locked()
+            else:
+                self._has_user_calls = True
+            if worker_stale_note:
+                parsed["worker_note"] = worker_stale_note
             return parsed
 
     def reset(self):
@@ -245,10 +273,11 @@ TOOLS = [
         "name": "py_exec",
         "description": (
             "Run Python code in a PERSISTENT session keeping variables, imports, and functions "
-            "(auto-reloads edited local .py modules). Preloaded helpers: find_files, grep, fuzzy_files, "
-            "git (read-only), batch_search, outline, read_slices, apply_edits (atomic multi-file + auto-indent + verify), "
-            "undo_edits, run_checks (concurrent build/lint/test), grep_out, read_json, tree, state. "
-            "ANSI-stripped shared budget caps inline output at 8800B (full text saved in _last_out/_last_err)."
+            "(auto-reloads edited local .py modules + cm_helpers). Preloaded helpers: find_files, grep, fuzzy_files, "
+            "git (read-only), batch_search, outline, read_slices, "
+            "apply_edits([{'path':'f','old':'...','new':'...'}], verify='...'), "
+            "undo_edits, run_checks, grep_out, read_json, tree, state. "
+            "Shared 8800B UTF-8 inline cap (full text in _last_out/_last_err)."
         ),
         "inputSchema": {
             "type": "object",
@@ -336,6 +365,8 @@ def do_py_exec(args):
 
     result = worker.call(code, timeout, cwd, max_chars=max_chars)
     parts = []
+    if result.get("worker_note"):
+        parts.append(result["worker_note"])
     if result.get("reloaded"):
         parts.append("[reloaded] " + ", ".join(result["reloaded"]))
     if result.get("stdout"):
