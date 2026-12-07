@@ -406,6 +406,7 @@ def _git_list_files(root_abs):
                 "-z",
             ],
             cwd=root_abs,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=4.0,
         )
@@ -610,6 +611,7 @@ def _grep_with_rg(
     try:
         proc = subprocess.run(
             cmd,
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -668,6 +670,7 @@ def grep(
     context=0,
     fixed_strings=False,
     respect_gitignore=True,
+    path=None,
 ):
     """Search regex/text across files. Uses `rg` when available, else pure Python.
 
@@ -676,6 +679,8 @@ def grep(
       - "files_with_matches"  -> SearchList of matching paths
       - "count"               -> SearchList of (path, count)
     """
+    if path is not None and root == ".":
+        root = path
     user_globs, ft_globs = _resolve_file_globs(glob, file_type)
     rg_globs = (ft_globs or []) + (user_globs or [])
     root_abs = os.path.abspath(root)
@@ -804,18 +809,34 @@ def grep(
     return hits
 
 
-def grep_out(pattern, ignore_case=True, limit=100, source=None):
+def grep_out(pattern, ignore_case=True, limit=100, source=None, context=0):
     """Search regex pattern in `_last_out` (or a given string). Returns list of (line_no, text)."""
     text = _STATE_REF.get("_last_out", "") if source is None else str(source)
     if not text:
         return []
     rx = re.compile(pattern, re.IGNORECASE if ignore_case else 0)
+    lines = text.splitlines()
+    ctx = max(0, min(int(context or 0), 10))
     hits = []
-    for idx, line in enumerate(text.splitlines(), 1):
+    if not ctx:
+        for idx, line in enumerate(lines, 1):
+            if rx.search(line):
+                hits.append((idx, line[:300]))
+                if limit and len(hits) >= limit:
+                    break
+        return hits
+    emitted = set()
+    for idx, line in enumerate(lines, 1):
         if rx.search(line):
-            hits.append((idx, line[:300]))
-            if limit and len(hits) >= limit:
-                break
+            lo = max(1, idx - ctx)
+            hi = min(len(lines), idx + ctx)
+            for n in range(lo, hi + 1):
+                if n in emitted:
+                    continue
+                emitted.add(n)
+                hits.append((n, lines[n - 1][:300]))
+                if limit and len(hits) >= limit:
+                    return hits
     return hits
 
 
@@ -990,6 +1011,7 @@ def git(*args, cwd=None, timeout=15):
     proc = subprocess.run(
         cmd,
         cwd=work_dir,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -1048,6 +1070,7 @@ def _run_git_raw(args, cwd=None, timeout=15):
     return subprocess.run(
         cmd,
         cwd=work_dir,
+        stdin=subprocess.DEVNULL,
         capture_output=True,
         text=True,
         encoding="utf-8",
@@ -2571,6 +2594,7 @@ def venv_exec(code, venv=None, cwd=None, timeout=60, max_chars=7500):
         proc = subprocess.Popen(
             [py, "-u", "-c", str(code)],
             cwd=work_dir,
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,
@@ -2651,6 +2675,7 @@ def _kill_proc_tree(proc):
         if os.name == "nt":
             subprocess.run(
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=3,
             )
@@ -2706,6 +2731,7 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline, use_venv=True):
             direct_argv if direct_argv is not None else cmd_str,
             cwd=work_dir,
             shell=(direct_argv is None),
+            stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
             text=True,

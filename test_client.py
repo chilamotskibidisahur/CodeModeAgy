@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.3.0 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.4.0 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,15 +41,17 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.3.0", init
+    assert init["result"]["serverInfo"]["version"] == "3.4.0", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
     print("tools:", tools)
-    assert tools == ["py_exec", "py_reset"], tools
-    py_exec_bytes = len(json.dumps(tools_raw[0], separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-    print("py_exec schema bytes:", py_exec_bytes)
-    assert py_exec_bytes <= 1280, py_exec_bytes
+    assert tools == ["cm_read", "py_exec", "py_reset"], tools
+    for t_obj in tools_raw:
+        tb = len(json.dumps(t_obj, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+        print("schema bytes:", t_obj["name"], tb)
+        assert tb <= 1280, (t_obj["name"], tb)
+    assert tools_raw[0].get("annotations", {}).get("readOnlyHint") is True, tools_raw[0]
 
     # 1. Basic state + hide [value] None
     r1 = rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "import os\nx = 41\nprint(os.getcwd())", "cwd": BASE}})
@@ -98,7 +100,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.3.0' in h[2] for h in hits), hits\n"
+                    "assert any('3.4.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -897,7 +899,7 @@ def main():
         # Simulate overlapping agy-fast plugin -> doctor stays HEALTHY (rc=0) and emits [WARN]
         os.makedirs(os.path.join(fake_home, ".gemini", "config", "plugins", "agy-fast"), exist_ok=True)
         p4 = subprocess.run([sys.executable, "-u", inst_script, "--doctor"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
-        assert p4.returncode == 0 and "HEALTHY" in p4.stdout and "mode=lazy" in p4.stdout and "[WARN]" in p4.stdout, (p4.stdout, p4.stderr)
+        assert p4.returncode == 0 and "HEALTHY" in p4.stdout and "loading=lazy" in p4.stdout and "[WARN]" in p4.stdout, (p4.stdout, p4.stderr)
 
         # Switch back to eager & verify invalid flag exits 2
         p5 = subprocess.run([sys.executable, "-u", inst_script, "--write", "--eager"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
@@ -1147,14 +1149,105 @@ def main():
         assert c_edit.returncode == 0 and "DRY-RUN" in c_edit.stdout, (c_edit.stdout, c_edit.stderr)
         print("self-contained plugin sandbox CLI: OK")
 
+        # 33. v3.4.0: Static zero-exec cm_read (search, outline, slices, diff) + concurrent thread-safe cwd
+        r_cm_s = rpc(72, "tools/call", {
+            "name": "cm_read",
+            "arguments": {
+                "op": "search",
+                "cwd": drepo,
+                "patterns": ["text:NEW_COMBAT_ANIM_320", "fuzzy:CombatAnim", "git:status --short"],
+            },
+        })
+        txt_s = r_cm_s["result"]["content"][0]["text"]
+        assert r_cm_s["result"]["isError"] is False and "CombatAnimationService.luau" in txt_s, txt_s
+
+        r_cm_o = rpc(73, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "cwd": drepo, "paths": ["alpha.py", "CombatAnimationService.luau"]}})
+        txt_o = r_cm_o["result"]["content"][0]["text"]
+        assert r_cm_o["result"]["isError"] is False and "def alpha" in txt_o and "play" in txt_o, txt_o
+
+        r_cm_sl = rpc(74, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": drepo, "ranges": ["CombatAnimationService.luau:1-3"]}})
+        assert r_cm_sl["result"]["isError"] is False and "NEW_COMBAT_ANIM_320" in r_cm_sl["result"]["content"][0]["text"], r_cm_sl
+
+        r_cm_d = rpc(75, "tools/call", {"name": "cm_read", "arguments": {"op": "diff", "cwd": drepo, "stat_only": True}})
+        txt_d = r_cm_d["result"]["content"][0]["text"]
+        assert r_cm_d["result"]["isError"] is False and "CombatAnimationService.luau" in txt_d and "diff --git" not in txt_d, txt_d
+        print("cm_read static read-only (search/outline/slices/diff): OK")
+
+        # 34. v3.4.0: Hard --readonly server mode hides py_exec & rejects execution calls
+        ro_proc = subprocess.Popen(
+            [sys.executable, "-u", SERVER, "--readonly"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+            text=True, encoding="utf-8",
+        )
+        try:
+            def ro_rpc(rid, method, params=None):
+                m = {"jsonrpc": "2.0", "id": rid, "method": method}
+                if params is not None:
+                    m["params"] = params
+                ro_proc.stdin.write(json.dumps(m) + "\n")
+                ro_proc.stdin.flush()
+                return json.loads(ro_proc.stdout.readline())
+
+            ro_rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ro"}})
+            ro_tools = [t["name"] for t in ro_rpc(2, "tools/list")["result"]["tools"]]
+            assert ro_tools == ["cm_read"], ro_tools
+            ro_deny = ro_rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "print(1)"}})
+            assert ro_deny["result"]["isError"] is True and "disabled in --readonly mode" in ro_deny["result"]["content"][0]["text"], ro_deny
+            ro_ok = ro_rpc(4, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "cwd": drepo, "paths": ["alpha.py"]}})
+            assert ro_ok["result"]["isError"] is False and "def alpha" in ro_ok["result"]["content"][0]["text"], ro_ok
+        finally:
+            try:
+                ro_proc.stdin.close()
+                ro_proc.wait(timeout=5)
+            except Exception:
+                ro_proc.kill()
+        print("hard --readonly MCP mode: OK")
+
+        # 35. v3.4.0: Forgiving aliases grep(path=...) and grep_out(..., context=1)
+        r_alias = rpc(76, "tools/call", {
+            "name": "py_exec",
+            "arguments": {
+                "session": "v34alias",
+                "cwd": drepo,
+                "code": (
+                    "g1 = grep('NEW_COMBAT_ANIM_320', path='CombatAnimationService.luau')\n"
+                    "assert len(g1) == 1, g1\n"
+                    "go = grep_out('TARGET', source='l1\\nTARGET_LINE\\nl3\\nl4', context=1)\n"
+                    "assert len(go) == 3 and [x[0] for x in go] == [1, 2, 3], go\n"
+                    "print('GREP_ALIASES_340_OK')"
+                ),
+            },
+        })
+        assert r_alias["result"]["isError"] is False and "GREP_ALIASES_340_OK" in r_alias["result"]["content"][0]["text"], r_alias
+        print("grep/grep_out forgiving aliases: OK")
+
+        # 36. v3.4.0: Installer --readonly persistence + --doctor + --split restore
+        p_ro1 = subprocess.run([sys.executable, "-u", inst_script, "--write", "--readonly"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p_ro1.returncode == 0, (p_ro1.stdout, p_ro1.stderr)
+        c_ro1 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert "--readonly" in c_ro1["mcpServers"]["code-mode"]["args"], c_ro1
+        p_ro_doc = subprocess.run([sys.executable, "-u", inst_script, "--doctor"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p_ro_doc.returncode == 0 and "HEALTHY" in p_ro_doc.stdout and "cm_read=OK" in p_ro_doc.stdout, (p_ro_doc.stdout, p_ro_doc.stderr)
+        # Subsequent --write without mode flag preserves --readonly
+        p_ro2 = subprocess.run([sys.executable, "-u", inst_script, "--write"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p_ro2.returncode == 0
+        c_ro2 = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert "--readonly" in c_ro2["mcpServers"]["code-mode"]["args"], c_ro2
+        # Restore --split
+        p_sp = subprocess.run([sys.executable, "-u", inst_script, "--write", "--split"], env=inst_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert p_sp.returncode == 0
+        c_sp = json.loads(open(mcp_cfg, "r", encoding="utf-8").read())
+        assert "--readonly" not in c_sp["mcpServers"]["code-mode"]["args"], c_sp
+        print("installer --readonly/--split persistence & doctor: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(71, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        rpc(77, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.3.0 CHECKS PASSED")
+    print("ALL V3.4.0 CHECKS PASSED")
 
 
 if __name__ == "__main__":

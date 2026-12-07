@@ -6,21 +6,21 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
-[![Version 3.3.0](https://img.shields.io/badge/version-3.3.0-2ea44f)](#2-mcp-tool--18-helper-nạp-sẵn)
+[![Version 3.4.0](https://img.shields.io/badge/version-3.4.0-2ea44f)](#3-mcp-tool--18-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tuân-thủ-chính-sách--an-toàn)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Cơ chế hoạt động](#cơ-chế-hoạt-động) · [Benchmark](#benchmark) · [Tool & Helper](#2-mcp-tool--18-helper-nạp-sẵn) · [Swarm & Sandbox CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [An toàn](#tuân-thủ-chính-sách--an-toàn) · [FAQ](#câu-hỏi-thường-gặp-faq)
+[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Cơ chế hoạt động](#cơ-chế-hoạt-động) · [Benchmark](#benchmark) · [Tool & Helper](#3-mcp-tool--18-helper-nạp-sẵn) · [Swarm & Sandbox CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [An toàn](#tuân-thủ-chính-sách--an-toàn) · [FAQ](#câu-hỏi-thường-gặp-faq)
 
 </div>
 
 ---
 
-**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Thay vì khai báo 5+ tool rời nặng schema, CodeModeAgy gói **18 helper lập trình nạp sẵn** (tìm kiếm tôn trọng `.gitignore`, AST & outline đa ngôn ngữ, sửa nhiều file atomic linh hoạt + hoàn tác, `git_diff_summary` chia quota công bằng, tự nhận `.venv` của dự án, kiểm tra song song diệt sạch cây tiến trình) vào **2 tool siêu gọn** (`py_exec` + `py_reset`), đi kèm RAM giữ trạng thái phiên, pool 16 phiên cô lập cho `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không chỉnh sửa binary client hay lách kiểm duyệt an toàn của Antigravity**.
+**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v3.4.0` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`2,635 B` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`1,023 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
 
-| Dung lượng Tool Schema | Tìm kiếm & Outline trên Monorepo thật | Độ phủ Mega `git diff` 147 file | Tràn Spill & Can thiệp Client |
+| Schema Tự Động Tách Quyền | Tìm kiếm & Outline trên Monorepo thật | Độ phủ Mega `git diff` 147 file | Tràn Spill & Can thiệp Client |
 | :---: | :---: | :---: | :---: |
-| **`2` tool / `1,317 B`**<br>`py_exec` chỉ `1,025 B` (nhẹ hơn ~4×) | **`117.4 ms`** 4 truy vấn (**47×** so với `v2.1`)<br>**`75.7 ms`** outline 1.90 MB Luau (**1.8×** Node) | **`144 / 144` file code (100%)**<br>`473 ms` đầy đủ · `355.8 ms` `stat_only` | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
+| **`3` tool / `2,635 B`**<br>`cm_read` `1,023 B` (chỉ đọc) · `py_exec` `1,140 B` | **`117.4 ms`** 4 truy vấn (**47×** so với `v2.1`)<br>**`75.7 ms`** outline 1.90 MB Luau (**1.8×** Node) | **`144 / 144` file code (100%)**<br>`473 ms` đầy đủ · `355.8 ms` `stat_only` | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
 
 ---
 
@@ -122,7 +122,7 @@ CodeModeAgy không bao giờ thay thế `read_file` gốc (được allowlist c�
 
 | Thành phần | Đường dẫn | Vai trò |
 |---|---|---|
-| **MCP Stdio Server** | [server.py](server.py) | Server JSON-RPC 2.0 đa luồng (`py_exec`, `py_reset`), pool 16 phiên LRU, tự cô lập worktree Swarm song song |
+| **MCP Stdio Server** | [server.py](server.py) | Server JSON-RPC 2.0 đa luồng (`cm_read` chỉ đọc tĩnh + `py_exec`/`py_reset`, kèm chế độ `--readonly` / `--minimal`), pool 16 phiên LRU, tự cô lập Swarm |
 | **Worker REPL Sống** | [worker.py](worker.py) | Tiến trình Python riêng từng phiên, ngân sách chung `8,800 B` (`_last_out`/`_last_err`), tự hot-reload `.py` cục bộ + `cm_helpers.py`, bắt stack khi timeout |
 | **18 Helper + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | Toàn bộ helper nạp sẵn + CLI khép kín (`outline`, `search`, `slices`, `edits`, `checks`, `diff`), tự đóng gói vào `~/.gemini/config/plugins/code-mode/` |
 | **Hook `SessionStart`** | [session_start.py](session_start.py) | Snapshot `<= 1.5 KB` không treo pipe, gợi ý Swarm worktree, cảnh báo rule `> 12 KB` và kiểm tra `eager-risk` chỉ đọc |
@@ -155,7 +155,7 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 | Bài test | Bản `v2.1` cũ | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **2 / `1,317 B`** (`py_exec` `1,025 B` ở `v3.3`) | 5 / `5,222 B` *(nặng ~4×)* |
+| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(nặng ~2×)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **Tìm 4 truy vấn (repo có 600 file `.gitignore`)** | `133.0 ms` *(❌ lọt rác)* | `92.0 ms` *(✅ sạch)* | **`81.4 ms`** *(✅ sạch)* | `73.7 ms` *(✅ sạch)* |
 | **Sửa Atomic 5 file (10 hunks) + `verify`** | ❌ Không an toàn | `103.9 ms` | **`97.8 ms`** *(nhanh hơn 34%)* | `149.1 ms` |
@@ -175,13 +175,12 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 ---
 
-## 2 MCP Tool & 18 Helper nạp sẵn
+## 3 MCP Tool & 18 Helper nạp sẵn
 
 | Tác vụ | Tool nên dùng | Lý do |
 |---|---|---|
 | **Đọc `1–2` file nhỏ (`<= 800` dòng) hoặc khoảng dòng đã biết** | Built-in `read_file` (song song) | Allowlist cục bộ (**0 ms cloud review**, 46 KB inline) |
-| **`>= 2` tìm kiếm (`text`/`regex`/`glob`/`fuzzy`/read-only `git`/diff)** | `py_exec`: `batch_search`, `grep`, `fuzzy_files`, `git`, `git_diff_summary` | Tôn trọng `.gitignore`, gom 1 lượt, diff không bao giờ cắt mất file giữa |
-| **Khảo sát file lớn (`> 800` dòng) hoặc `>= 3` file chưa rõ** | `py_exec`: `outline`, `read_slices` | AST Python thật + 15+ ngôn ngữ mà không đọc tràn cả file |
+| **`>= 2` tìm kiếm, outline, cắt đoạn, hoặc `git diff` chia quota** | **`cm_read`** (`readOnlyHint: true`, không `exec`) | Schema phẳng chỉ đọc 100%; an toàn cho Plan Mode, auto-allow & model nhỏ |
 | **`>= 2` hunk/file trong 1 lượt, hoặc sửa + `verify`** | `py_exec`: `apply_edits`, `undo_edits` | Cú pháp `old`/`new` linh hoạt, atomic hoặc `best_effort=True`, tự căn indent |
 | **`>= 2` lệnh build/lint/test hoặc chạy gói trong `.venv`** | `py_exec`: `run_checks`, `use_venv`, `venv_exec` | Chạy song song, tự nhận `.venv` gần nhất, diệt sạch cây tiến trình khi timeout |
 | **Xóa RAM cũ + chạy code mới trong 1 lượt** | `py_exec(..., reset=True)` (hoặc `py_reset`) | Dọn biến cũ mà không mất thêm 1 vòng gọi tool |
@@ -270,7 +269,9 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 | Tác vụ | Lệnh |
 |---|---|
-| **Cài đặt / cập nhật (chế độ `--auto` an toàn)** | `python install_antigravity.py --write --auto` |
+| **Cài đặt / cập nhật (mặc định: `--split` + `--auto` an toàn)** | `python install_antigravity.py --write --auto` |
+| **Khóa cứng Read-Only (chỉ mở `cm_read` tĩnh, ẩn hẳn `py_exec`)** | `python install_antigravity.py --write --readonly` |
+| **Chế độ tối giản 2 tool (chỉ mở `py_exec` + `py_reset`)** | `python install_antigravity.py --write --minimal` |
 | **Khóa chế độ Lazy (miễn nhiễm eager eviction)** | `python install_antigravity.py --write --lazy` |
 | **Khóa chế độ Eager (gọi thẳng `mcp_code-mode_py_exec`)** | `python install_antigravity.py --write --eager` |
 | **Kiểm tra sức khỏe toàn diện (schema, sandbox CLI, xung đột, RPC)** | `python install_antigravity.py --doctor` |
@@ -289,6 +290,7 @@ Antigravity áp hạn mức token chung (`customization_budget`) cho tổng skil
 
 | Biến môi trường | Giá trị / Mặc định | Công dụng |
 |---|---|---|
+| `CODEMODE_MODE` | `split` (mặc định) \| `readonly` \| `minimal` | Chọn bộ tool: tách quyền 3 tool (`cm_read` + `py_exec` + `py_reset`), chỉ đọc cứng (`cm_read`), hoặc tối giản 2 tool |
 | `CODEMODE_TOOL_LOADING` | `auto` (mặc định) \| `eager` \| `lazy` | Ghi đè chế độ nạp tool khi chạy `install_antigravity.py --write` |
 | `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (mặc định) \| `1` | Cho phép `apply_edits` ghi ra ngoài `cwd` (mặc định chặn, gồm cả symlink escape và `.git`) |
 | `PYTHONUTF8` | `1` (tự bật trong worker) | Đảm bảo xuất nhập UTF-8 sạch trên console/pipe Windows |
@@ -309,7 +311,15 @@ Antigravity áp hạn mức token chung (`customization_budget`) cho tổng skil
 ## Câu hỏi thường gặp (FAQ)
 
 <details>
-<summary><b>Tại sao dùng 2 tool Python (<code>py_exec</code> + <code>py_reset</code>) thay vì tách 5 MCP tool riêng?</b></summary>
+<summary><b>Đánh đổi kiến trúc (Trade-offs): <code>cm_read + py_exec</code> khác gì so với server thuần multi-tool tĩnh?</b></summary>
+
+- **Thao tác chỉ đọc (`cm_read`)** dùng JSON Schema tĩnh phẳng không `exec()` (`readOnlyHint: true`) $\rightarrow$ host có thể tự động cho phép `cm_read` trong khi hỏi duyệt `py_exec`, model nhỏ không cần sinh Python khi khám phá code, và cờ `--readonly` khóa chỉ đọc cứng 100% ở tầng MCP.
+- **Thao tác ghi & tính toán (`py_exec`)** dùng chung 1 cửa thực thi Python thay vì tách riêng từng quyền giữa sửa file và chạy shell. Nếu môi trường của bạn bắt buộc duyệt từng hunk trên giao diện `edit_file` gốc hoặc tách quyền ghi/shell độc lập ở tầng host, hãy bật `--readonly` để mọi thao tác đọc chạy qua `cm_read` còn mọi thao tác ghi giữ nguyên trên `edit_file` / `run_command` gốc.
+
+</details>
+
+<details>
+<summary><b>Tại sao dùng 3 tool (<code>cm_read</code> + <code>py_exec</code> + <code>py_reset</code>) thay vì tách 5+ MCP tool rời?</b></summary>
 
 Đóng gói 18 helper trong 1 phiên Python sống giúp giảm dung lượng schema mỗi lượt LLM **~4 lần** (`1,317 B` so với `5,222 B`), giữ `py_exec` dưới ngưỡng `1,280 B` Eager của Antigravity, tránh hoàn toàn lỗi hỏng mảng JSON lồng nhau khi chạy Lazy, và cho phép gộp tìm kiếm + phân tích + sửa nhiều file + verify vào 1 lượt gọi duy nhất trong khi giữ dữ liệu trung gian trên RAM.
 

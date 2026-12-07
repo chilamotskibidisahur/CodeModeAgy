@@ -47,6 +47,7 @@ PLUGIN_DIR = os.path.join(HOME, ".gemini", "config", "plugins", "code-mode")
 PREFS_PATH = os.path.join(PLUGIN_DIR, ".codemode_prefs.json")
 BACKUP_DIR = os.path.join(HOME, ".gemini", "config", "backups")
 VALID_TOOL_LOADING = ("auto", "eager", "lazy")
+VALID_SERVER_MODES = ("split", "readonly", "minimal")
 EAGER_SCHEMA_LIMIT_BYTES = 1280
 AUTO_SERVER_THRESHOLD = 8
 AUTO_OTHER_EAGER_THRESHOLD = 4
@@ -140,18 +141,54 @@ def assess_host_mcp_pressure():
     }
 
 
-def build_entry(effective_mode="eager"):
+def build_entry(effective_mode="eager", server_mode="split"):
+    args = ["-u", SERVER]
+    if server_mode == "readonly":
+        args.append("--readonly")
+    elif server_mode == "minimal":
+        args.append("--minimal")
     entry = {
         "command": PYTHON,
-        "args": ["-u", SERVER],
+        "args": args,
     }
     if effective_mode == "eager":
-        entry["tools"] = {
-            "py_exec": {
-                "eager": True,
-            },
-        }
+        tools_cfg = {}
+        if server_mode in ("split", "readonly"):
+            tools_cfg["cm_read"] = {"eager": True}
+        if server_mode in ("split", "minimal"):
+            tools_cfg["py_exec"] = {"eager": True}
+        entry["tools"] = tools_cfg
     return entry
+
+
+def parse_server_mode_cli(argv):
+    """Parse --split / --readonly / --minimal / --mode split|readonly|minimal."""
+    chosen = None
+    i = 1
+    while i < len(argv):
+        arg = argv[i]
+        val = None
+        if arg == "--split":
+            val = "split"
+        elif arg == "--readonly":
+            val = "readonly"
+        elif arg == "--minimal":
+            val = "minimal"
+        elif arg == "--mode":
+            if i + 1 >= len(argv):
+                return None, "Missing value after --mode (expected: split | readonly | minimal)"
+            i += 1
+            val = argv[i].strip().lower()
+        elif arg.startswith("--mode="):
+            val = arg.split("=", 1)[1].strip().lower()
+        if val is not None:
+            if val not in VALID_SERVER_MODES:
+                return None, "Invalid server mode %r (expected: split | readonly | minimal)" % (val,)
+            if chosen is not None and chosen != val:
+                return None, "Conflicting server mode flags: %r vs %r" % (chosen, val)
+            chosen = val
+        i += 1
+    return chosen, None
 
 
 def parse_tool_loading_cli(argv):
@@ -187,23 +224,58 @@ def parse_tool_loading_cli(argv):
     return chosen, None
 
 
-def load_saved_tool_loading():
+def load_saved_prefs():
     data = _read_json_safe(PREFS_PATH)
-    if isinstance(data, dict):
-        val = str(data.get("toolLoading") or "").strip().lower()
-        if val in VALID_TOOL_LOADING:
-            return val
-    return None
+    return data if isinstance(data, dict) else {}
 
 
-def save_tool_loading(pref_mode, resolved_mode):
+def load_saved_tool_loading():
+    val = str(load_saved_prefs().get("toolLoading") or "").strip().lower()
+    return val if val in VALID_TOOL_LOADING else None
+
+
+def load_saved_server_mode():
+    val = str(load_saved_prefs().get("serverMode") or "").strip().lower()
+    return val if val in VALID_SERVER_MODES else None
+
+
+def save_tool_loading(pref_mode, resolved_mode, server_mode="split"):
     try:
         os.makedirs(PLUGIN_DIR, exist_ok=True)
         with open(PREFS_PATH, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"toolLoading": pref_mode, "resolvedMode": resolved_mode}, fh, ensure_ascii=False, indent=2)
+            json.dump(
+                {"toolLoading": pref_mode, "resolvedMode": resolved_mode, "serverMode": server_mode},
+                fh,
+                ensure_ascii=False,
+                indent=2,
+            )
             fh.write("\n")
     except OSError:
         pass
+
+
+def infer_entry_server_mode(entry):
+    if not isinstance(entry, dict):
+        return None
+    args = entry.get("args") or []
+    if "--readonly" in args or "--mode=readonly" in args:
+        return "readonly"
+    if "--minimal" in args or "--mode=minimal" in args:
+        return "minimal"
+    return "split"
+
+
+def resolve_server_mode(cli_srv_mode, existing_entry=None):
+    if cli_srv_mode in VALID_SERVER_MODES:
+        return cli_srv_mode
+    env_m = (os.environ.get("CODEMODE_MODE") or "").strip().lower()
+    if env_m in VALID_SERVER_MODES:
+        return env_m
+    saved = load_saved_server_mode()
+    if saved in VALID_SERVER_MODES:
+        return saved
+    inferred = infer_entry_server_mode(existing_entry)
+    return inferred if inferred in VALID_SERVER_MODES else "split"
 
 
 def infer_entry_tool_loading(entry):
@@ -211,9 +283,10 @@ def infer_entry_tool_loading(entry):
         return None
     tools = entry.get("tools")
     if isinstance(tools, dict):
-        py_cfg = tools.get("py_exec")
-        if isinstance(py_cfg, dict) and py_cfg.get("eager") is True:
-            return "eager"
+        for tname in ("py_exec", "cm_read"):
+            cfg = tools.get(tname)
+            if isinstance(cfg, dict) and cfg.get("eager") is True:
+                return "eager"
     return "lazy"
 
 
@@ -261,11 +334,11 @@ def _unique_backup_path(base_path):
     return cand
 
 
-def snippet(effective_mode="eager"):
-    return json.dumps({"mcpServers": {"code-mode": build_entry(effective_mode)}}, ensure_ascii=False, indent=2)
+def snippet(effective_mode="eager", server_mode="split"):
+    return json.dumps({"mcpServers": {"code-mode": build_entry(effective_mode, server_mode=server_mode)}}, ensure_ascii=False, indent=2)
 
 
-def install_plugin(pref_mode="auto", effective_mode="eager"):
+def install_plugin(pref_mode="auto", effective_mode="eager", server_mode="split"):
     if not os.path.isdir(PLUGIN_SRC):
         print("Plugin folder not found, skipping:", PLUGIN_SRC)
         return
@@ -315,7 +388,7 @@ def install_plugin(pref_mode="auto", effective_mode="eager"):
     with open(os.path.join(PLUGIN_DIR, "hooks.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(hooks_payload, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
-    save_tool_loading(pref_mode, effective_mode)
+    save_tool_loading(pref_mode, effective_mode, server_mode=server_mode)
     print("Installed plugin:", PLUGIN_DIR)
 
 
@@ -396,6 +469,7 @@ def do_doctor():
         mcp_installed[0][0] if mcp_installed else "run --write to register",
     )
     active_mode = "eager"
+    active_server_mode = "split"
     saved_pref = load_saved_tool_loading() or "auto"
     if mcp_installed:
         entry = mcp_installed[0][1]
@@ -404,18 +478,21 @@ def do_doctor():
         check(points_here, "MCP config points to this server.py", str(args))
 
         active_mode = infer_entry_tool_loading(entry) or "lazy"
+        active_server_mode = infer_entry_server_mode(entry) or "split"
         disabled_tools = entry.get("disabledTools") or []
-        py_cfg = ((entry.get("tools") or {}).get("py_exec") or {}) if isinstance(entry.get("tools"), dict) else {}
-        py_enabled = (
+        expected_primary = "cm_read" if active_server_mode == "readonly" else "py_exec"
+        t_cfg = ((entry.get("tools") or {}).get(expected_primary) or {}) if isinstance(entry.get("tools"), dict) else {}
+        primary_enabled = (
             entry.get("disabled") is not True
-            and "py_exec" not in disabled_tools
-            and (not isinstance(py_cfg, dict) or py_cfg.get("enabled") is not False)
+            and expected_primary not in disabled_tools
+            and (not isinstance(t_cfg, dict) or t_cfg.get("enabled") is not False)
         )
         check(
-            py_enabled,
-            "py_exec enabled in mcp_config.json",
-            "mode=%s (pref=%s%s)"
+            primary_enabled,
+            "%s enabled in mcp_config.json" % expected_primary,
+            "server_mode=%s, loading=%s (pref=%s%s)"
             % (
+                active_server_mode,
                 active_mode,
                 saved_pref,
                 "; call_mcp_tool — immune to eager-budget eviction" if active_mode == "lazy" else "; direct eager tool",
@@ -480,8 +557,13 @@ def do_doctor():
     schema_ok = False
     schema_detail = ""
     try:
+        srv_cmd = [PYTHON, "-u", SERVER]
+        if active_server_mode == "readonly":
+            srv_cmd.append("--readonly")
+        elif active_server_mode == "minimal":
+            srv_cmd.append("--minimal")
         proc = subprocess.Popen(
-            [PYTHON, "-u", SERVER],
+            srv_cmd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
@@ -504,31 +586,40 @@ def do_doctor():
             ver = init["result"]["serverInfo"]["version"]
             tlist = rpc(2, "tools/list")
             tools = tlist["result"]["tools"]
-            py_tool = next((t for t in tools if t.get("name") == "py_exec"), None)
-            if py_tool:
-                py_bytes = len(json.dumps(py_tool, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
-                schema_ok = py_bytes <= EAGER_SCHEMA_LIMIT_BYTES
-                schema_detail = "py_exec=%dB (limit <=%dB)" % (py_bytes, EAGER_SCHEMA_LIMIT_BYTES)
-            res = rpc(
-                3,
-                "tools/call",
-                {
-                    "name": "py_exec",
-                    "arguments": {
-                        "code": (
-                            "assert all(callable(globals().get(k)) for k in "
-                            "('find_files','grep','fuzzy_files','git','git_diff_summary','batch_search',"
-                            "'outline','read_slices','apply_edits','undo_edits','run_checks','use_venv','venv_exec','state'))\n"
-                            "print(len(find_files('*.py')), state().splitlines()[0])"
-                        ),
-                        "cwd": BASE,
+            sizes = [(t["name"], len(json.dumps(t, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))) for t in tools]
+            schema_ok = bool(sizes) and all(sz <= EAGER_SCHEMA_LIMIT_BYTES for _, sz in sizes)
+            schema_detail = ", ".join("%s=%dB" % (n, sz) for n, sz in sizes) + (" (limit <=%dB)" % EAGER_SCHEMA_LIMIT_BYTES)
+            live_parts = ["v%s (%s)" % (ver, active_server_mode)]
+            live_ok = True
+            if active_server_mode in ("split", "readonly"):
+                r_ro = rpc(3, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "paths": ["server.py"], "cwd": BASE}})
+                ro_txt = r_ro["result"]["content"][0]["text"]
+                if r_ro["result"].get("isError") or "server.py" not in ro_txt:
+                    live_ok = False
+                live_parts.append("cm_read=OK")
+            if active_server_mode in ("split", "minimal"):
+                res = rpc(
+                    4,
+                    "tools/call",
+                    {
+                        "name": "py_exec",
+                        "arguments": {
+                            "code": (
+                                "assert all(callable(globals().get(k)) for k in "
+                                "('find_files','grep','fuzzy_files','git','git_diff_summary','batch_search',"
+                                "'outline','read_slices','apply_edits','undo_edits','run_checks','use_venv','venv_exec','state'))\n"
+                                "print(len(find_files('*.py')), state().splitlines()[0])"
+                            ),
+                            "cwd": BASE,
+                        },
                     },
-                },
-            )
-            txt = res["result"]["content"][0]["text"]
-            rpc(4, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
-            live_ok = not res["result"].get("isError") and "Session RAM" in txt
-            live_detail = "v%s | %s" % (ver, txt.replace("\n", " "))
+                )
+                txt = res["result"]["content"][0]["text"]
+                rpc(5, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+                if res["result"].get("isError") or "Session RAM" not in txt:
+                    live_ok = False
+                live_parts.append(txt.replace("\n", " "))
+            live_detail = " | ".join(live_parts)
         finally:
             try:
                 proc.stdin.close()
@@ -538,7 +629,7 @@ def do_doctor():
     except Exception as exc:
         live_detail = str(exc)
 
-    check(schema_ok, "Compact py_exec tool schema", schema_detail)
+    check(schema_ok, "Compact MCP tool schemas", schema_detail)
     check(live_ok, "Live MCP JSON-RPC + helpers check", live_detail)
     print("\nDoctor result:", "HEALTHY" if ok else "ISSUES FOUND")
     return 0 if ok else 1
@@ -553,6 +644,10 @@ def main():
     cli_mode, err = parse_tool_loading_cli(sys.argv)
     if err:
         print("Error:", err, file=sys.stderr)
+        return 2
+    cli_srv_mode, err2 = parse_server_mode_cli(sys.argv)
+    if err2:
+        print("Error:", err2, file=sys.stderr)
         return 2
 
     if doctor_mode:
@@ -576,14 +671,16 @@ def main():
         existing_entry=existing_entry,
         assessment=assessment,
     )
+    server_mode = resolve_server_mode(cli_srv_mode, existing_entry=existing_entry)
 
     print("Python :", PYTHON)
     print("Server :", SERVER)
     print("Plugin :", PLUGIN_SRC)
+    print("Mode   :", server_mode)
     print("Loading:", loading_detail)
     print("Exists :", os.path.exists(PYTHON), "/", os.path.exists(SERVER), "/", os.path.isdir(PLUGIN_SRC))
     print()
-    print(snippet(effective_mode))
+    print(snippet(effective_mode, server_mode=server_mode))
     print()
 
     if not write_mode:
@@ -601,7 +698,7 @@ def main():
         return 0
 
     targets = found if found else [default_gemini_cfg]
-    entry = build_entry(effective_mode)
+    entry = build_entry(effective_mode, server_mode=server_mode)
     for path in targets:
         try:
             if os.path.exists(path):
@@ -631,9 +728,9 @@ def main():
         print("Updated MCP config (%s):" % loading_detail, path)
 
     if not no_plugin:
-        install_plugin(pref_mode=pref_mode, effective_mode=effective_mode)
+        install_plugin(pref_mode=pref_mode, effective_mode=effective_mode, server_mode=server_mode)
     else:
-        save_tool_loading(pref_mode, effective_mode)
+        save_tool_loading(pref_mode, effective_mode, server_mode=server_mode)
 
     print("\nDone. Restart Antigravity (or open a New Chat) to load the updated MCP tools and rules.")
     return 0

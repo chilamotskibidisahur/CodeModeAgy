@@ -23,6 +23,10 @@ import threading
 import time
 
 BASE = os.path.dirname(os.path.abspath(__file__))
+if BASE not in sys.path:
+    sys.path.insert(0, BASE)
+import cm_helpers  # noqa: E402
+
 WORKER_PATH = os.path.join(BASE, "worker.py")
 PYTHON = sys.executable
 MAX_CHARS = 50000
@@ -30,8 +34,32 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.3.0"
+SERVER_VERSION = "3.4.0"
 DEFAULT_PROTOCOL = "2025-06-18"
+VALID_SERVER_MODES = ("split", "readonly", "minimal")
+
+
+def _parse_server_mode(argv):
+    mode = (os.environ.get("CODEMODE_MODE") or "split").strip().lower()
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--readonly":
+            mode = "readonly"
+        elif a == "--minimal":
+            mode = "minimal"
+        elif a == "--split":
+            mode = "split"
+        elif a == "--mode" and i + 1 < len(argv):
+            mode = argv[i + 1].strip().lower()
+            i += 1
+        elif a.startswith("--mode="):
+            mode = a.split("=", 1)[1].strip().lower()
+        i += 1
+    return mode if mode in VALID_SERVER_MODES else "split"
+
+
+SERVER_MODE = _parse_server_mode(sys.argv)
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 sys.stdin.reconfigure(encoding="utf-8")
@@ -326,65 +354,116 @@ def stop_all_workers():
         w.stop()
 
 
-TOOLS = [
-    {
-        "name": "py_exec",
-        "description": (
-            "Run Python in a PERSISTENT session (auto-reloads local .py + cm_helpers). "
-            "Helpers: find_files, grep, fuzzy_files, git, git_diff_summary, batch_search, outline, read_slices, "
-            "apply_edits, undo_edits, run_checks (auto .venv), use_venv, venv_exec, grep_out, read_json, tree, state. "
-            "Shared 8800B inline cap (full output in _last_out/_last_err)."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "code": {"type": "string", "description": "Python code to execute."},
-                "cwd": {
-                    "type": "string",
-                    "description": "Working directory (persisted in session).",
-                },
-                "session": {
-                    "type": "string",
-                    "description": "Session name (default 'default'; Swarm workers: pass your worker name).",
-                    "default": "default",
-                },
-                "reset": {
-                    "type": "boolean",
-                    "description": "Clear session RAM before running code.",
-                    "default": False,
-                },
-                "max_chars": {
-                    "type": "integer",
-                    "description": "Inline UTF-8 cap (500-50000, default 8800).",
-                    "default": DEFAULT_MAX_CHARS,
-                },
-                "timeout": {
-                    "type": "number",
-                    "description": "Timeout in seconds (1-600, default 60).",
-                    "default": 60,
-                },
+CM_READ_TOOL = {
+    "name": "cm_read",
+    "description": (
+        "Static READ-ONLY tool (zero exec/writes; safe for Plan Mode & auto-allow). "
+        "op: search (pattern/patterns), outline (paths), slices (ranges ['f:1-40']), diff (rev,paths,staged,stat_only)."
+    ),
+    "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "op": {"type": "string", "enum": ["search", "outline", "slices", "diff"]},
+            "cwd": {"type": "string", "description": "Workspace dir."},
+            "pattern": {"type": "string", "description": "Query or JSON list."},
+            "patterns": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "Queries (prefix text:|glob:|fuzzy:|git:|regex:).",
             },
-            "required": ["code"],
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "File paths or globs."},
+            "ranges": {"type": "array", "items": {"type": "string"}, "description": "Slices e.g. ['a.py:1-40']."},
+            "rev": {"type": "string", "description": "Git rev (HEAD)."},
+            "staged": {"type": "boolean"},
+            "stat_only": {"type": "boolean"},
+            "max_chars": {"type": "integer"},
+        },
+        "required": ["op"],
+    },
+}
+
+PY_EXEC_TOOL = {
+    "name": "py_exec",
+    "description": (
+        "Run Python in a PERSISTENT session (auto-reloads local .py + cm_helpers). "
+        "Helpers: find_files, grep, fuzzy_files, git, git_diff_summary, batch_search, outline, read_slices, "
+        "apply_edits, undo_edits, run_checks (auto .venv), use_venv, venv_exec, grep_out, read_json, tree, state. "
+        "Shared 8800B inline cap (full output in _last_out/_last_err)."
+    ),
+    "annotations": {
+        "title": "CodeModeAgy Python REPL",
+        "readOnlyHint": False,
+        "destructiveHint": True,
+        "openWorldHint": True,
+    },
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "code": {"type": "string", "description": "Python code to execute."},
+            "cwd": {
+                "type": "string",
+                "description": "Working directory (persisted in session).",
+            },
+            "session": {
+                "type": "string",
+                "description": "Session name (default 'default'; Swarm workers: pass your worker name).",
+                "default": "default",
+            },
+            "reset": {
+                "type": "boolean",
+                "description": "Clear session RAM before running code.",
+                "default": False,
+            },
+            "max_chars": {
+                "type": "integer",
+                "description": "Inline UTF-8 cap (500-50000, default 8800).",
+                "default": DEFAULT_MAX_CHARS,
+            },
+            "timeout": {
+                "type": "number",
+                "description": "Timeout in seconds (1-600, default 60).",
+                "default": 60,
+            },
+        },
+        "required": ["code"],
+    },
+}
+
+PY_RESET_TOOL = {
+    "name": "py_reset",
+    "description": (
+        "Reset a Python session (keeps last cwd). Swarm workers: reset only your own session; "
+        "coordinator may pass session='*' after all workers finish."
+    ),
+    "annotations": {
+        "title": "CodeModeAgy Reset Session",
+        "readOnlyHint": False,
+        "destructiveHint": False,
+        "idempotentHint": True,
+    },
+    "inputSchema": {
+        "type": "object",
+        "properties": {
+            "session": {
+                "type": "string",
+                "description": "Session name to reset (default 'default', or '*' for all).",
+                "default": "default",
+            },
         },
     },
-    {
-        "name": "py_reset",
-        "description": (
-            "Reset a Python session (keeps last cwd). Swarm workers: reset only your own session; "
-            "coordinator may pass session='*' after all workers finish."
-        ),
-        "inputSchema": {
-            "type": "object",
-            "properties": {
-                "session": {
-                    "type": "string",
-                    "description": "Session name to reset (default 'default', or '*' for all).",
-                    "default": "default",
-                },
-            },
-        },
-    },
-]
+}
+
+
+def get_active_tools():
+    if SERVER_MODE == "readonly":
+        return [CM_READ_TOOL]
+    if SERVER_MODE == "minimal":
+        return [PY_EXEC_TOOL, PY_RESET_TOOL]
+    return [CM_READ_TOOL, PY_EXEC_TOOL, PY_RESET_TOOL]
+
+
+TOOLS = get_active_tools()
 
 
 def text_result(text, is_error=False):
@@ -469,10 +548,145 @@ def do_py_reset(args):
     return text_result("Python session '%s' reset." % session)
 
 
+def _parse_cm_read_query(raw_item, glob_filter=None):
+    if isinstance(raw_item, dict):
+        q = dict(raw_item)
+        if glob_filter and "glob" not in q and q.get("type", "regex") in ("text", "regex"):
+            q["glob"] = glob_filter
+        return q
+    s = str(raw_item or "").strip()
+    if not s:
+        return None
+    qtype = "regex"
+    pat = s
+    for prefix in ("text:", "regex:", "glob:", "fuzzy:", "git:"):
+        if s.lower().startswith(prefix):
+            qtype = prefix[:-1]
+            pat = s[len(prefix) :].strip()
+            break
+    q = {"type": qtype, "pattern": pat}
+    if glob_filter and qtype in ("text", "regex"):
+        q["glob"] = glob_filter
+    return q
+
+
+def do_cm_read(args):
+    """Static, zero-exec, thread-safe read-only handler (search, outline, slices, diff)."""
+    op = str(args.get("op") or "").strip().lower()
+    if op not in ("search", "outline", "slices", "diff"):
+        return text_result("Invalid 'op' %r (expected: search | outline | slices | diff)." % (op,), True)
+    cwd = args.get("cwd") or None
+    if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
+        return text_result("Directory does not exist: %s" % cwd, True)
+    work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
+    try:
+        max_chars = int(args.get("max_chars") or DEFAULT_MAX_CHARS)
+    except (TypeError, ValueError):
+        max_chars = DEFAULT_MAX_CHARS
+    max_chars = max(500, min(max_chars, MAX_CHARS))
+    paths = args.get("paths")
+    if isinstance(paths, str):
+        paths = [paths]
+    elif not isinstance(paths, list):
+        paths = []
+
+    try:
+        if op == "search":
+            glob_filter = "|".join(str(p) for p in paths) if paths else None
+            queries = []
+            raw_pats = args.get("patterns")
+            if isinstance(raw_pats, list) and raw_pats:
+                for item in raw_pats:
+                    q = _parse_cm_read_query(item, glob_filter=glob_filter)
+                    if q:
+                        queries.append(q)
+            raw_pat = args.get("pattern")
+            if isinstance(raw_pat, str) and raw_pat.strip():
+                stripped = raw_pat.strip()
+                parsed_json = None
+                if stripped.startswith("[") or stripped.startswith("{"):
+                    try:
+                        parsed_json = json.loads(stripped)
+                    except ValueError:
+                        parsed_json = None
+                if isinstance(parsed_json, list):
+                    for item in parsed_json:
+                        q = _parse_cm_read_query(item, glob_filter=glob_filter)
+                        if q:
+                            queries.append(q)
+                elif isinstance(parsed_json, dict):
+                    q = _parse_cm_read_query(parsed_json, glob_filter=glob_filter)
+                    if q:
+                        queries.append(q)
+                else:
+                    q = _parse_cm_read_query(stripped, glob_filter=glob_filter)
+                    if q:
+                        queries.append(q)
+            if not queries:
+                return text_result("op='search' requires 'pattern' or 'patterns'.", True)
+            out = cm_helpers.batch_search(queries, cwd=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
+            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+
+        if op == "outline":
+            targets = [str(p) for p in paths]
+            if not targets and isinstance(args.get("pattern"), str) and args["pattern"].strip():
+                targets = [args["pattern"].strip()]
+            if not targets:
+                return text_result("op='outline' requires non-empty 'paths'.", True)
+            out = cm_helpers.outline(targets, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
+            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+
+        if op == "slices":
+            raw_ranges = args.get("ranges")
+            if isinstance(raw_ranges, str):
+                raw_ranges = [raw_ranges]
+            specs = []
+            if isinstance(raw_ranges, list) and raw_ranges:
+                for item in raw_ranges:
+                    if isinstance(item, dict):
+                        specs.append(item)
+                    elif isinstance(item, str):
+                        parsed = cm_helpers._parse_slice_cli_arg(item.strip())
+                        if parsed is not None:
+                            specs.append(parsed)
+                        else:
+                            specs.append({"path": item.strip(), "start": 1, "end": 80})
+            elif paths:
+                specs = [{"path": str(p), "start": 1, "end": 80} for p in paths]
+            if not specs:
+                return text_result("op='slices' requires 'ranges' (e.g. ['src/a.py:1-40']) or 'paths'.", True)
+            out = cm_helpers.read_slices(specs, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
+            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+
+        if op == "diff":
+            rev = args.get("rev") if "rev" in args else "HEAD"
+            staged = bool(args.get("staged", False))
+            stat_only = bool(args.get("stat_only", False))
+            out = cm_helpers.git_diff_summary(
+                rev=rev,
+                paths=[str(p) for p in paths] or None,
+                max_bytes=min(max_chars, DEFAULT_MAX_CHARS),
+                staged=staged,
+                stat_only=stat_only,
+                cwd=work_dir,
+            )
+            return text_result(out, False)
+    except Exception as exc:
+        return text_result("cm_read(%s) error: %s" % (op, exc), True)
+
+
 def handle_call(name, args):
+    if name == "cm_read":
+        if SERVER_MODE == "minimal":
+            return text_result("Tool 'cm_read' is disabled in --minimal mode.", True)
+        return do_cm_read(args)
     if name == "py_exec":
+        if SERVER_MODE == "readonly":
+            return text_result("Tool 'py_exec' is disabled in --readonly mode (use cm_read).", True)
         return do_py_exec(args)
     if name == "py_reset":
+        if SERVER_MODE == "readonly":
+            return text_result("Tool 'py_reset' is disabled in --readonly mode.", True)
         return do_py_reset(args)
     return text_result("Unknown tool '%s'." % name, True)
 
@@ -499,11 +713,10 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v3.3.0: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
-                    "and concurrent checks into one py_exec call (keep 1-2 small <=800-line reads on built-in read_file). "
-                    "Preloaded helpers: find_files, grep, fuzzy_files, git (read-only), batch_search, outline, read_slices, "
-                    "apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state. "
-                    "Output strips ANSI and enforces a shared 8800B inline cap with full text in _last_out/_last_err."
+                    "CodeModeAgy v3.4.0 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
+                    "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
+                    "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
+                    % SERVER_MODE
                 ),
             },
         }

@@ -6,21 +6,21 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 3.3.0](https://img.shields.io/badge/version-3.3.0-2ea44f)](#the-2-mcp-tools--18-preloaded-helpers)
+[![Version 3.4.0](https://img.shields.io/badge/version-3.4.0-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Tools & Helpers](#the-2-mcp-tools--18-preloaded-helpers) · [Swarm & Sandbox CLI](#swarm--terminal-sandbox-cli) · [Safety](#policy-compliance--safety) · [FAQ](#faq)
+English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Tools & Helpers](#the-3-mcp-tools--18-preloaded-helpers) · [Swarm & Sandbox CLI](#swarm--terminal-sandbox-cli) · [Safety](#policy-compliance--safety) · [FAQ](#faq)
 
 </div>
 
 ---
 
-**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. Instead of exposing 5+ heavy single-purpose tool schemas, it packs **18 preloaded coding helpers** (`.gitignore`-aware batched search, AST & multi-language outlines, forgiving atomic multi-file edits + undo, fair-quota `git_diff_summary`, automatic project `.venv` execution, and concurrent process-tree-killed checks) inside **2 ultra-compact tools** (`py_exec` + `py_reset`), backed by persistent session RAM, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` snapshot hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
+**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. It uses an **Auto Split-Privilege Architecture** exposing **3 ultra-compact flat-schema tools (`2,635 B` total — ~2× smaller than 5-tool plugins)**: a **static zero-exec read-only tool `cm_read`** (`1,023 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) alongside a persistent Python REPL (`py_exec` `1,140 B` + `py_reset`) packing **18 preloaded helpers**, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
 
-| Tool Schema Overhead | Real Monorepo Search & Outline | 147-File Mega `git diff` Coverage | Spills & Client Intrusion |
+| Auto Split-Privilege Schema | Real Monorepo Search & Outline | 147-File Mega `git diff` Coverage | Spills & Client Intrusion |
 | :---: | :---: | :---: | :---: |
-| **`2` tools / `1,317 B`**<br>`py_exec` only `1,025 B` (~4× smaller) | **`117.4 ms`** 4-query search (**47×** vs `v2.1`)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
+| **`3` tools / `2,635 B`**<br>`cm_read` `1,023 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs `v2.1`)<br>**`75.7 ms`** 1.90 MB Luau outline (**1.8×** vs Node) | **`144 / 144` code files (100%)**<br>`473 ms` full · `355.8 ms` `stat_only` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
 
 ---
 
@@ -122,7 +122,7 @@ CodeModeAgy never replaces Antigravity's locally allowlisted `read_file` (**0 ms
 
 | Component | Path | Role |
 |---|---|---|
-| **MCP Stdio Server** | [server.py](server.py) | Thread-safe JSON-RPC 2.0 server (`py_exec`, `py_reset`), 16-session LRU pool, concurrent Swarm worktree auto-isolation |
+| **MCP Stdio Server** | [server.py](server.py) | Thread-safe JSON-RPC 2.0 server (`cm_read` static read-only + `py_exec`/`py_reset`, plus `--readonly` / `--minimal` modes), 16-session LRU pool, concurrent Swarm isolation |
 | **Persistent Worker** | [worker.py](worker.py) | Isolated per-session Python REPL, shared `8,800 B` inline budget (`_last_out`/`_last_err`), live hot-reload for local `.py` + `cm_helpers.py`, timeout stack capture |
 | **18 Helpers + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | All preloaded helpers + self-contained CLI (`outline`, `search`, `slices`, `edits`, `checks`, `diff`), bundled into `~/.gemini/config/plugins/code-mode/` |
 | **Startup Snapshot Hook** | [session_start.py](session_start.py) | Non-blocking `SessionStart` hook (`<= 1.5 KB`), Swarm worktree hint, `> 12 KB` rule warning, read-only eager-eviction check |
@@ -155,7 +155,7 @@ Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noi
 
 | Synthetic Scenario | Legacy `v2.1` | `v3.0.0` | **CodeModeAgy `v3.2–3.3`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **2 / `1,317 B`** (`py_exec` `1,025 B` in `v3.3`) | 5 / `5,222 B` *(~4× larger)* |
+| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(~2× larger)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **4-query search (600 `.gitignore`d noise files)** | `133.0 ms` *(❌ leaks noise)* | `92.0 ms` *(✅ clean)* | **`81.4 ms`** *(✅ clean)* | `73.7 ms` *(✅ clean)* |
 | **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** *(34% faster)* | `149.1 ms` |
@@ -175,13 +175,12 @@ Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noi
 
 ---
 
-## The 2 MCP Tools & 18 Preloaded Helpers
+## The 3 MCP Tools & 18 Preloaded Helpers
 
 | Task | Preferred Tool | Why |
 |---|---|---|
 | **Read `1–2` small files (`<= 800` lines) or known line ranges** | Built-in `read_file` (parallel) | Locally allowlisted (**0 ms cloud review**, 46 KB inline) |
-| **`>= 2` searches (`text`/`regex`/`glob`/`fuzzy`/read-only `git`/diff)** | `py_exec`: `batch_search`, `grep`, `fuzzy_files`, `git`, `git_diff_summary` | `.gitignore`-aware, 1 call, fair-quota diff never drops middle files |
-| **Map unknown large files (`> 800` lines) or `>= 3` files** | `py_exec`: `outline`, `read_slices` | True Python `ast` + 15+ languages without full-file dumps |
+| **`>= 2` searches, outlines, slices, or fair-quota `git diff`** | **`cm_read`** (`readOnlyHint: true`, zero exec) | Static flat JSON schema; Plan Mode, auto-allow & small-model safe |
 | **`>= 2` hunks/files in one turn, or edit + inline `verify`** | `py_exec`: `apply_edits`, `undo_edits` | Forgiving `old`/`new`, atomic or `best_effort=True`, indent auto-recovery |
 | **`>= 2` independent build/lint/test commands or `.venv` scripts** | `py_exec`: `run_checks`, `use_venv`, `venv_exec` | Concurrent pool, auto-activates nearest `.venv`, kills process trees on timeout |
 | **Clear stale RAM + run new task in 1 turn** | `py_exec(..., reset=True)` (or `py_reset`) | Drops stale globals without spending an extra round-trip |
@@ -270,7 +269,9 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 | Task | Command |
 |---|---|
-| **Install / update (safe `--auto` mode)** | `python install_antigravity.py --write --auto` |
+| **Install / update (default: `--split` + safe `--auto`)** | `python install_antigravity.py --write --auto` |
+| **Hard Read-Only mode (expose ONLY static `cm_read`, hide `py_exec`)** | `python install_antigravity.py --write --readonly` |
+| **Minimal 2-tool mode (expose only `py_exec` + `py_reset`)** | `python install_antigravity.py --write --minimal` |
 | **Switch to Lazy mode (immune to eager eviction)** | `python install_antigravity.py --write --lazy` |
 | **Switch to Eager mode (direct `mcp_code-mode_py_exec`)** | `python install_antigravity.py --write --eager` |
 | **Full health check (schema size, sandbox CLI, conflicts, live RPC)** | `python install_antigravity.py --doctor` |
@@ -289,6 +290,7 @@ Antigravity enforces a shared token budget (`customization_budget`) across skill
 
 | Environment Variable | Values / Default | Purpose |
 |---|---|---|
+| `CODEMODE_MODE` | `split` (default) \| `readonly` \| `minimal` | Selects server toolset: 3-tool auto split-privilege (`cm_read` + `py_exec` + `py_reset`), hard read-only (`cm_read` only), or 2-tool minimal |
 | `CODEMODE_TOOL_LOADING` | `auto` (default) \| `eager` \| `lazy` | Overrides tool loading mode during `install_antigravity.py --write` |
 | `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` to write outside `cwd` (blocked by default, including symlink escapes & `.git`) |
 | `PYTHONUTF8` | `1` (set automatically in workers) | Ensures consistent UTF-8 I/O on Windows consoles & pipes |
@@ -309,7 +311,15 @@ Antigravity enforces a shared token budget (`customization_budget`) across skill
 ## FAQ
 
 <details>
-<summary><b>Why 2 Python tools (<code>py_exec</code> + <code>py_reset</code>) instead of 5 separate MCP tools?</b></summary>
+<summary><b>Architectural Trade-offs: How does <code>cm_read + py_exec</code> compare to pure static multi-tool servers?</b></summary>
+
+- **Read-only operations (`cm_read`)** use a static, zero-exec flat JSON schema (`readOnlyHint: true`) — so hosts can auto-allow read calls while prompting on `py_exec`, small models do not need to write Python for exploration, and `--readonly` locks the server to strict read-only at the MCP layer.
+- **Write/compute operations (`py_exec`)** share one Python execution boundary rather than separating `apply_edits` and `run_checks` into separate host-governed tools. If your policy requires native per-hunk UI accept/reject cards or separate host approval between file edits and shell commands, run `CodeModeAgy` with `--readonly` so all edits stay on Antigravity's native `edit_file` and shell commands stay on `run_command`.
+
+</details>
+
+<details>
+<summary><b>Why 3 tools (<code>cm_read</code> + <code>py_exec</code> + <code>py_reset</code>) instead of 5+ separate MCP tools?</b></summary>
 
 Exposing 18 composable helpers inside a persistent Python session cuts per-turn MCP schema overhead by **~4×** (`1,317 B` vs `5,222 B`), keeps `py_exec` under Antigravity's `1,280 B` per-tool eager cap, avoids nested-JSON argument corruption in Lazy mode, and lets the agent combine search + AST parsing + data transformation + atomic edits + verification in a single round-trip while keeping intermediate results in RAM.
 

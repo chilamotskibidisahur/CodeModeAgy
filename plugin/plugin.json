@@ -1,7 +1,7 @@
 {
   "name": "code-mode",
   "displayName": "CodeModeAgy",
-  "version": "3.3.0",
+  "version": "3.4.0",
   "author": {
     "name": "chilamotskibidisahur",
     "url": "https://github.com/chilamotskibidisahur"
@@ -9,5 +9,5 @@
   "homepage": "https://github.com/chilamotskibidisahur/CodeModeAgy",
   "repository": "https://github.com/chilamotskibidisahur/CodeModeAgy",
   "license": "MIT",
-  "description": "High-speed batched py_exec workflows & Swarm multi-agent accelerator (concurrent worktree auto-isolation, 16-session LRU pool, sandbox-safe plugin CLI, .gitignore search, fair-quota git_diff_summary, auto-.venv, forgiving atomic edits, safe auto eager/lazy loading)."
+  "description": "Auto split-privilege MCP & Swarm engine: static read-only cm_read (zero exec, Plan Mode/auto-allow safe) + persistent py_exec (forgiving atomic edits, auto-.venv, 16-session Swarm isolation, sandbox-safe plugin CLI)."
 }
