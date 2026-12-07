@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Zero-dependency helper library for CodeModeAgy v1.0.0.
+"""Zero-dependency helper library for CodeModeAgy v1.0.1.
 
 Preloaded into persistent `py_exec` sessions by `worker.py` (and runnable via CLI):
   - Search & navigation : find_files, grep, fuzzy_files, git, batch_search, tree (.gitignore-aware)
@@ -2876,6 +2876,49 @@ def get_helpers():
     }
 
 
+def parse_search_shorthand(raw_item, glob_filter=None, search_root=None):
+    """Parse either a query dict or shorthand string with optional prefix:
+    files_text: | files: | count_text: | count: | text: | regex: | glob: | fuzzy: | git:
+    """
+    if isinstance(raw_item, dict):
+        q = dict(raw_item)
+        if glob_filter and "glob" not in q and q.get("type", "regex") in ("text", "regex"):
+            q["glob"] = glob_filter
+        if search_root and "path" not in q and "root" not in q:
+            q["path"] = search_root
+        return q
+    s = str(raw_item or "").strip()
+    if not s:
+        return None
+    qtype = "regex"
+    output_mode = None
+    pat = s
+    low = s.lower()
+    if low.startswith("files_text:"):
+        qtype, output_mode, pat = "text", "files_with_matches", s[11:].strip()
+    elif low.startswith("files:"):
+        qtype, output_mode, pat = "regex", "files_with_matches", s[6:].strip()
+    elif low.startswith("count_text:"):
+        qtype, output_mode, pat = "text", "count", s[11:].strip()
+    elif low.startswith("count:"):
+        qtype, output_mode, pat = "regex", "count", s[6:].strip()
+    else:
+        for prefix in ("text:", "regex:", "glob:", "fuzzy:", "git:"):
+            if low.startswith(prefix):
+                qtype = prefix[:-1]
+                pat = s[len(prefix) :].strip()
+                break
+    q = {"type": qtype, "pattern": pat}
+    if output_mode:
+        q["output_mode"] = output_mode
+        q["limit"] = 200
+    if glob_filter and qtype in ("text", "regex"):
+        q["glob"] = glob_filter
+    if search_root and qtype in ("text", "regex", "glob", "fuzzy"):
+        q["path"] = search_root
+    return q
+
+
 def _parse_slice_cli_arg(item):
     """Parse either a JSON slice spec or shorthand 'path:start-end[,start2-end2]'."""
     m = re.match(r"^(.+):(\d+-\d+(?:,\d+-\d+)*)$", item)
@@ -2926,9 +2969,9 @@ def _main_cli(argv):
 
     if not args or args[0] in ("-h", "--help", "help"):
         print(
-            "CodeModeAgy CLI v1.0.0 (Swarm / subagent / Terminal Sandbox fallback):\n"
+            "CodeModeAgy CLI v1.0.1 (Swarm / subagent / Terminal Sandbox fallback):\n"
             "  python cm_helpers.py [--cwd DIR] outline <file1> [file2 ...]\n"
-            "  python cm_helpers.py [--cwd DIR] search  '<json_queries_or_regex>' | --stdin\n"
+            "  python cm_helpers.py [--cwd DIR] search  '<q1>' ['<q2>' ...] | --stdin  (prefixes: files:|count:|text:|glob:|fuzzy:|git:|regex:)\n"
             "  python cm_helpers.py [--cwd DIR] slices  '<json_specs>' | path:1-40 ... | --stdin\n"
             "  python cm_helpers.py [--cwd DIR] edits   '<json_edits>' | --stdin [--dry-run] [--best-effort] [--verify '<cmd>']\n"
             "  python cm_helpers.py [--cwd DIR] checks  '<cmd1>' ['<cmd2>' ...] [--no-venv] [--full]\n"
@@ -2956,12 +2999,59 @@ def _main_cli(argv):
         return 0
 
     if cmd == "search":
-        raw = _read_payload(rest, "Usage: python cm_helpers.py search '<json_queries_or_pattern>' | --stdin")
-        try:
-            parsed = json.loads(raw)
-            queries = parsed if isinstance(parsed, list) else [parsed]
-        except ValueError:
-            queries = [{"type": "regex", "pattern": raw.strip()}]
+        queries = []
+        if use_stdin or (rest and rest[0] == "-"):
+            raw = sys.stdin.read().strip()
+            if not raw:
+                raise SystemExit("Usage: python cm_helpers.py search '<q1>' ['<q2>' ...] | --stdin")
+            parsed = None
+            if raw.startswith("[") or raw.startswith("{"):
+                try:
+                    parsed = json.loads(raw)
+                except ValueError:
+                    parsed = None
+            if isinstance(parsed, list):
+                for item in parsed:
+                    q = parse_search_shorthand(item)
+                    if q:
+                        queries.append(q)
+            elif isinstance(parsed, dict):
+                q = parse_search_shorthand(parsed)
+                if q:
+                    queries.append(q)
+            else:
+                for line in raw.splitlines():
+                    q = parse_search_shorthand(line)
+                    if q:
+                        queries.append(q)
+        else:
+            if not rest:
+                raise SystemExit("Usage: python cm_helpers.py search '<q1>' ['<q2>' ...] | --stdin")
+            for tok in rest:
+                s = tok.strip()
+                if not s:
+                    continue
+                parsed = None
+                if s.startswith("[") or s.startswith("{"):
+                    try:
+                        parsed = json.loads(s)
+                    except ValueError:
+                        parsed = None
+                if isinstance(parsed, list):
+                    for item in parsed:
+                        q = parse_search_shorthand(item)
+                        if q:
+                            queries.append(q)
+                elif isinstance(parsed, dict):
+                    q = parse_search_shorthand(parsed)
+                    if q:
+                        queries.append(q)
+                else:
+                    q = parse_search_shorthand(s)
+                    if q:
+                        queries.append(q)
+        if not queries:
+            raise SystemExit("Usage: python cm_helpers.py search '<q1>' ['<q2>' ...] | --stdin")
         print(batch_search(queries))
         return 0
 

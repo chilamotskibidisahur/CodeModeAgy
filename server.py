@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v1.0.0 — zero-dependency split-privilege MCP & persistent Python REPL.
+"""CodeModeAgy MCP server v1.0.1 — zero-dependency split-privilege MCP & persistent Python REPL.
 
 Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
@@ -34,7 +34,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.0.1"
 DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
@@ -278,6 +278,130 @@ class Worker:
 WORKERS = {}
 WORKERS_LOCK = threading.Lock()
 SEND_LOCK = threading.Lock()
+LAST_WORKSPACE_CWD = None
+LAST_CWD_LOCK = threading.Lock()
+
+
+def _remember_workspace_cwd(path):
+    global LAST_WORKSPACE_CWD
+    if not path or not os.path.isdir(path):
+        return
+    abs_p = os.path.abspath(path)
+    if _is_non_project_dir(abs_p):
+        return
+    with LAST_CWD_LOCK:
+        LAST_WORKSPACE_CWD = abs_p
+
+
+def _is_non_project_dir(path):
+    p = os.path.normcase(os.path.abspath(path)).rstrip("\\/")
+    home = os.path.normcase(os.path.abspath(os.path.expanduser("~"))).rstrip("\\/")
+    base = os.path.normcase(os.path.abspath(BASE)).rstrip("\\/")
+    if not p or p in (home, base, "/", "\\"):
+        return True
+    if len(p) == 2 and p[1] == ":":
+        return True
+    if os.name == "nt":
+        win_dir = os.path.normcase(os.environ.get("SystemRoot", r"C:\Windows")).rstrip("\\/")
+        if p == win_dir or p.startswith(win_dir + "\\"):
+            return True
+    plugin_root = os.path.normcase(os.path.join(home, ".gemini", "config", "plugins"))
+    if p == plugin_root or p.startswith(plugin_root + os.sep):
+        return True
+    return False
+
+
+def _read_last_workspace_file(max_age_sec=7200):
+    try:
+        fpath = os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "code-mode", ".last_workspace")
+        st = os.stat(fpath)
+        if (time.time() - st.st_mtime) > max_age_sec:
+            return None
+        val = open(fpath, "r", encoding="utf-8", errors="replace").read().strip()
+        if val and os.path.isdir(val) and not _is_non_project_dir(val):
+            return os.path.abspath(val)
+    except OSError:
+        pass
+    return None
+
+
+def _extract_rel_targets(paths, raw_ranges):
+    rels = []
+    for p in paths or []:
+        ps = str(p or "").strip()
+        if ps and not os.path.isabs(ps) and not any(ch in ps for ch in ("*", "?", "[", "{", "|")):
+            rels.append(ps)
+    for r in raw_ranges or []:
+        if isinstance(r, dict):
+            ps = str(r.get("path") or "").strip()
+        else:
+            parsed = cm_helpers._parse_slice_cli_arg(str(r or "").strip())
+            ps = parsed["path"] if parsed else str(r or "").strip()
+        if ps and not os.path.isabs(ps):
+            rels.append(ps)
+    return rels
+
+
+def _extract_abs_target_dir(paths, raw_ranges):
+    cands = []
+    for p in paths or []:
+        ps = str(p or "").strip()
+        if ps and os.path.isabs(ps):
+            cands.append(ps)
+    for r in raw_ranges or []:
+        if isinstance(r, dict):
+            ps = str(r.get("path") or "").strip()
+        else:
+            parsed = cm_helpers._parse_slice_cli_arg(str(r or "").strip())
+            ps = parsed["path"] if parsed else str(r or "").strip()
+        if ps and os.path.isabs(ps):
+            cands.append(ps)
+    for c in cands:
+        d = c if os.path.isdir(c) else os.path.dirname(c)
+        if not d or not os.path.isdir(d):
+            continue
+        cur = os.path.abspath(d)
+        for _ in range(6):
+            if os.path.exists(os.path.join(cur, ".git")):
+                return cur
+            parent = os.path.dirname(cur)
+            if not parent or parent == cur:
+                break
+            cur = parent
+        return os.path.abspath(d)
+    return None
+
+
+def _infer_cm_read_cwd(paths, raw_ranges):
+    """Infer workspace cwd safely when a caller (e.g., flash-lite) omits cwd on cm_read."""
+    abs_root = _extract_abs_target_dir(paths, raw_ranges)
+    if abs_root:
+        return abs_root, None
+
+    cur_cwd = os.path.abspath(os.getcwd())
+    rel_targets = _extract_rel_targets(paths, raw_ranges)
+    with LAST_CWD_LOCK:
+        mem_cwd = LAST_WORKSPACE_CWD
+    disk_cwd = _read_last_workspace_file()
+
+    # If relative targets exist directly in cur_cwd, keep cur_cwd
+    if rel_targets and any(os.path.exists(os.path.join(cur_cwd, rt)) for rt in rel_targets):
+        return cur_cwd, None
+
+    # If relative targets are missing in cur_cwd, check remembered/recent workspace
+    if rel_targets:
+        for cand in (mem_cwd, disk_cwd):
+            if cand and os.path.normcase(cand) != os.path.normcase(cur_cwd):
+                if any(os.path.exists(os.path.join(cand, rt)) for rt in rel_targets):
+                    return cand, "[inferred cwd: %s — pass cwd='...' explicitly]" % cand
+
+    # If cur_cwd is not a project directory (e.g., HOME / install dir / System32), fall back to remembered workspace
+    if _is_non_project_dir(cur_cwd):
+        for cand in (mem_cwd, disk_cwd):
+            if cand and os.path.isdir(cand):
+                return cand, "[inferred cwd: %s — pass cwd='...' explicitly]" % cand
+
+    return cur_cwd, None
 
 
 def _detect_worktree_session_id(cwd):
@@ -365,7 +489,7 @@ CM_READ_TOOL = {
         "type": "object",
         "properties": {
             "op": {"type": "string", "enum": ["search", "outline", "slices", "diff"]},
-            "cwd": {"type": "string", "description": "Workspace dir."},
+            "cwd": {"type": "string", "description": "Workspace dir (pass absolute path)."},
             "pattern": {"type": "string", "description": "Query or JSON list."},
             "patterns": {
                 "type": "array",
@@ -485,6 +609,8 @@ def do_py_exec(args):
     cwd = args.get("cwd") or None
     if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
         return text_result("Directory does not exist: %s" % cwd, True)
+    if cwd:
+        _remember_workspace_cwd(cwd)
     session, err = _normalize_session(args.get("session"))
     if err:
         return text_result(err, True)
@@ -548,46 +674,6 @@ def do_py_reset(args):
     return text_result("Python session '%s' reset." % session)
 
 
-def _parse_cm_read_query(raw_item, glob_filter=None, search_root=None):
-    if isinstance(raw_item, dict):
-        q = dict(raw_item)
-        if glob_filter and "glob" not in q and q.get("type", "regex") in ("text", "regex"):
-            q["glob"] = glob_filter
-        if search_root and "path" not in q and "root" not in q:
-            q["path"] = search_root
-        return q
-    s = str(raw_item or "").strip()
-    if not s:
-        return None
-    qtype = "regex"
-    output_mode = None
-    pat = s
-    low = s.lower()
-    if low.startswith("files_text:"):
-        qtype, output_mode, pat = "text", "files_with_matches", s[11:].strip()
-    elif low.startswith("files:"):
-        qtype, output_mode, pat = "regex", "files_with_matches", s[6:].strip()
-    elif low.startswith("count_text:"):
-        qtype, output_mode, pat = "text", "count", s[11:].strip()
-    elif low.startswith("count:"):
-        qtype, output_mode, pat = "regex", "count", s[6:].strip()
-    else:
-        for prefix in ("text:", "regex:", "glob:", "fuzzy:", "git:"):
-            if low.startswith(prefix):
-                qtype = prefix[:-1]
-                pat = s[len(prefix) :].strip()
-                break
-    q = {"type": qtype, "pattern": pat}
-    if output_mode:
-        q["output_mode"] = output_mode
-        q["limit"] = 200
-    if glob_filter and qtype in ("text", "regex"):
-        q["glob"] = glob_filter
-    if search_root and qtype in ("text", "regex", "glob", "fuzzy"):
-        q["path"] = search_root
-    return q
-
-
 def do_cm_read(args):
     """Static, zero-exec, thread-safe read-only handler (search, outline, slices, diff)."""
     op = str(args.get("op") or "").strip().lower()
@@ -596,7 +682,6 @@ def do_cm_read(args):
     cwd = args.get("cwd") or None
     if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
         return text_result("Directory does not exist: %s" % cwd, True)
-    work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
     try:
         max_chars = int(args.get("max_chars") or DEFAULT_MAX_CHARS)
     except (TypeError, ValueError):
@@ -607,6 +692,28 @@ def do_cm_read(args):
         paths = [paths]
     elif not isinstance(paths, list):
         paths = []
+    raw_ranges = args.get("ranges")
+    if isinstance(raw_ranges, str):
+        raw_ranges = [raw_ranges]
+    elif not isinstance(raw_ranges, list):
+        raw_ranges = []
+
+    inferred_note = None
+    if cwd:
+        work_dir = os.path.abspath(cwd)
+        _remember_workspace_cwd(work_dir)
+    else:
+        work_dir, inferred_note = _infer_cm_read_cwd(paths, raw_ranges)
+
+    def _finish(out_text):
+        txt = out_text
+        if inferred_note:
+            txt = inferred_note + "\n" + txt
+        elif not cwd and "[missing file]" in txt:
+            txt = txt + "\n[hint: cwd was omitted (defaulted to '%s'); pass cwd='<workspace_path>' explicitly]" % work_dir
+        if len(txt.encode("utf-8", "replace")) > max_chars:
+            txt = cm_helpers.slice_utf8_bytes(txt, max_chars)
+        return text_result(txt, False)
 
     try:
         if op == "search":
@@ -631,7 +738,7 @@ def do_cm_read(args):
             raw_pats = args.get("patterns")
             if isinstance(raw_pats, list) and raw_pats:
                 for item in raw_pats:
-                    q = _parse_cm_read_query(item, glob_filter=glob_filter, search_root=search_root)
+                    q = cm_helpers.parse_search_shorthand(item, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
             raw_pat = args.get("pattern")
@@ -645,21 +752,21 @@ def do_cm_read(args):
                         parsed_json = None
                 if isinstance(parsed_json, list):
                     for item in parsed_json:
-                        q = _parse_cm_read_query(item, glob_filter=glob_filter, search_root=search_root)
+                        q = cm_helpers.parse_search_shorthand(item, glob_filter=glob_filter, search_root=search_root)
                         if q:
                             queries.append(q)
                 elif isinstance(parsed_json, dict):
-                    q = _parse_cm_read_query(parsed_json, glob_filter=glob_filter, search_root=search_root)
+                    q = cm_helpers.parse_search_shorthand(parsed_json, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
                 else:
-                    q = _parse_cm_read_query(stripped, glob_filter=glob_filter, search_root=search_root)
+                    q = cm_helpers.parse_search_shorthand(stripped, glob_filter=glob_filter, search_root=search_root)
                     if q:
                         queries.append(q)
             if not queries:
                 return text_result("op='search' requires 'pattern' or 'patterns'.", True)
             out = cm_helpers.batch_search(queries, cwd=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
-            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+            return _finish(out)
 
         if op == "outline":
             targets = [str(p) for p in paths]
@@ -668,14 +775,11 @@ def do_cm_read(args):
             if not targets:
                 return text_result("op='outline' requires non-empty 'paths'.", True)
             out = cm_helpers.outline(targets, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
-            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+            return _finish(out)
 
         if op == "slices":
-            raw_ranges = args.get("ranges")
-            if isinstance(raw_ranges, str):
-                raw_ranges = [raw_ranges]
             specs = []
-            if isinstance(raw_ranges, list) and raw_ranges:
+            if raw_ranges:
                 for item in raw_ranges:
                     if isinstance(item, dict):
                         specs.append(item)
@@ -690,7 +794,7 @@ def do_cm_read(args):
             if not specs:
                 return text_result("op='slices' requires 'ranges' (e.g. ['src/a.py:1-40']) or 'paths'.", True)
             out = cm_helpers.read_slices(specs, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
-            return text_result(cm_helpers.slice_utf8_bytes(out, max_chars) if len(out.encode("utf-8", "replace")) > max_chars else out, False)
+            return _finish(out)
 
         if op == "diff":
             rev = args.get("rev") if "rev" in args else "HEAD"
@@ -704,7 +808,7 @@ def do_cm_read(args):
                 stat_only=stat_only,
                 cwd=work_dir,
             )
-            return text_result(out, False)
+            return _finish(out)
     except Exception as exc:
         return text_result("cm_read(%s) error: %s" % (op, exc), True)
 
@@ -747,7 +851,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v1.0.0 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
+                    "CodeModeAgy v1.0.1 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
                     % SERVER_MODE

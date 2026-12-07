@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v1.0.0 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v1.0.1 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "1.0.0", init
+    assert init["result"]["serverInfo"]["version"] == "1.0.1", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -100,7 +100,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('1.0.0' in h[2] for h in hits), hits\n"
+                    "assert any('1.0.1' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -1275,14 +1275,35 @@ def main():
         assert r_m_src["result"]["isError"] is False and "notes.md" not in m_src_txt and "c_19.luau" in m_src_txt and "u_09.py" in m_src_txt, m_src_txt
         print("v1.0.0 mega-diff Top dirs + real signatures + cm_read files:/dir filter: OK")
 
+        # 38. v1.0.1: CLI multi-arg prefix search + cm_read cwd auto-inference & missing-file hint
+        # 38a: CLI search supports multiple positional args & prefixes (text:, glob:, fuzzy:) identically to cm_read
+        cli_multi = subprocess.run(
+            [sys.executable, "-u", os.path.join(BASE, "cm_helpers.py"), "--cwd", drepo, "search", "text:NEW_COMBAT_ANIM_320", "glob:*.luau", "fuzzy:CombatAnim"],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15,
+        )
+        assert cli_multi.returncode == 0, (cli_multi.stdout, cli_multi.stderr)
+        assert "=== [1] text:NEW_COMBAT_ANIM_320 ===" in cli_multi.stdout and "=== [2] glob:*.luau ===" in cli_multi.stdout and "=== [3] fuzzy:CombatAnim ===" in cli_multi.stdout, cli_multi.stdout
+        assert "CombatAnimationService.luau" in cli_multi.stdout, cli_multi.stdout
+
+        # 38b: cm_read omits cwd -> auto-infers remembered workspace (mega_dir from Test 37) and succeeds!
+        r_infer = rpc(82, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "paths": ["src/core/c_00.luau"]}})
+        infer_txt = r_infer["result"]["content"][0]["text"]
+        assert r_infer["result"]["isError"] is False and "[inferred cwd:" in infer_txt and "run_00(rig: Model, speed: number)" in infer_txt, infer_txt
+
+        # 38c: cm_read omits cwd on nonexistent file -> includes clear [hint: cwd was omitted ...]
+        r_hint = rpc(83, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "paths": ["definitely_missing_xyz.py"]}})
+        hint_txt = r_hint["result"]["content"][0]["text"]
+        assert r_hint["result"]["isError"] is False and "[missing file]" in hint_txt and ("cwd" in hint_txt), hint_txt
+        print("v1.0.1 CLI multi-arg prefix search + cm_read cwd auto-inference: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(81, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        rpc(84, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V1.0.0 CHECKS PASSED")
+    print("ALL V1.0.1 CHECKS PASSED")
 
 
 if __name__ == "__main__":

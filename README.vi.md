@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-2ea44f)](#3-mcp-tool--18-helper-nạp-sẵn)
+[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-2ea44f)](#3-mcp-tool--18-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tuân-thủ-chính-sách--an-toàn)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -16,7 +16,7 @@
 
 ---
 
-**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.0.0` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`~2.6 KB` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` + `py_reset`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
+**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.0.1` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`~2.6 KB` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` + `py_reset`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
 
 | Schema Tự Động Tách Quyền | Tìm kiếm & Outline trên Monorepo thật | Độ phủ Mega `git diff` 147 file | Tràn Spill & Can thiệp Client |
 | :---: | :---: | :---: | :---: |
@@ -98,7 +98,7 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git vào ~/.gemini/too
 
 Độ trễ thực tế của AI coding agent hiếm khi đến từ tốc độ sinh chữ, mà chủ yếu do **vòng lặp gọi tool rời rạc qua kiểm duyệt cloud, tràn dữ liệu đầu ra, lệch môi trường `.venv` và xung đột giữa nhiều agent**. CodeModeAgy xử lý trực tiếp từng nút thắt đó:
 
-| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.0.0`) giải quyết |
+| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.0.1`) giải quyết |
 |---|---|
 | **Kiểm duyệt cloud tuần tự trên lệnh rời rạc** | Gom `>= 2` tìm kiếm, outline nhiều file, sửa nhiều file + `verify`, hoặc tối đa 12 lệnh check song song vào **1 lượt `py_exec`** (giảm `N` lượt review xuống `1`). |
 | **Tốn nhiều lượt khám phá dự án đầu phiên** | Hook `SessionStart` không khóa pipe (`<= 1.5 KB`, `~165–190 ms`) bơm 1 lần duy nhất trạng thái git, stack, cây 2 cấp, gợi ý Swarm worktree, cảnh báo rule `> 12 KB` và cảnh báo `eager-risk` chỉ đọc. |
@@ -139,7 +139,7 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 Đo trực tiếp trên dự án thật đa ngôn ngữ (`455` file tracked, top 10 file `.luau` nặng **`1,900.6 KB`**, **`147` file đang modified** / `+50,091 -14,944` dòng, `.venv` thật của dự án có `PIL` + `anyio`):
 
-| Kịch bản thực chiến | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
+| Kịch bản thực chiến | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **Tìm 4 truy vấn thật** (regex + count + fuzzy + `git status`) | `5,523.9 ms` *(chậm 47×)* | `806.1 ms` (`6,030 B`) | **`117.4 ms` (`4,571 B`)** *(nhanh hơn 29%, gọn hơn 46%)* | `164.9 ms` (`8,423 B`) |
 | **Outline top 10 file `.luau` lớn nhất (`1.90 MB`)** | ❌ Không | `71.9 ms` (`181` sym) | **`75.7 ms` (`7,477 B`)** *(**nhanh gấp 1.8×**)* | `136.3 ms` (`8,409 B`) |
@@ -153,7 +153,7 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 Đo trên repo chuẩn (`155` file nguồn + `600` file rác trong `.gitignore` + diff `package-lock.json` 28 KB + `.venv` cô lập):
 
-| Bài test | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
+| Bài test | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(nặng ~2×)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
@@ -245,7 +245,7 @@ print(run_checks(["pytest -q", "ruff check ."]))
 
 ## Hỗ trợ `/swarm` & Terminal Sandbox CLI
 
-`CodeModeAgy v1.0.0` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
+`CodeModeAgy v1.0.1` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
 
 1. **Pool 16 phiên song song có LRU tự dọn (`server.py`):** Tối đa 16 worker chạy đồng thời trên tiến trình Python độc lập; khi đầy sẽ tự dọn phiên rảnh cũ nhất thay vì báo lỗi `Too many active sessions`.
 2. **Tự cô lập khi đụng độ trên `default`:** Ngay cả khi 2 worker Swarm quên truyền `session="<tên>"` và gọi `py_exec` cùng lúc từ 2 worktree khác nhau, `server.py` tự tách worker thứ 2 sang phiên `wt_<worktree>` — không khóa lẫn nhau và không bao giờ ghi đè `cwd`/RAM.

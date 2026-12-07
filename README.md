@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 1.0.0](https://img.shields.io/badge/version-1.0.0-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
+[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -98,7 +98,7 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git to ~/.gemini/tools
 
 AI coding agents lose most wall-clock time not to token generation, but to **serial tool round-trips, cloud safety reviews on fragmented calls, oversized raw tool dumps, environment mismatches, and multi-agent collisions**. CodeModeAgy eliminates these bottlenecks directly:
 
-| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.0.0`) Eliminates It |
+| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.0.1`) Eliminates It |
 |---|---|
 | **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `py_exec` call** (cutting `N` serial reviews down to `1`). |
 | **Cold-start repo exploration** | Non-blocking `SessionStart` hook (`<= 1.5 KB`, `~165–190 ms`) injects git status, manifest summary, 2-level tree, Swarm worktree hint, oversized-rule alerts, and read-only eager-risk warnings once per session. |
@@ -139,7 +139,7 @@ All numbers below were measured directly over live **MCP stdio JSON-RPC** on Win
 
 Measured on a real multi-language production workspace (`455` tracked files, top 10 `.luau` files totaling **`1,900.6 KB`**, **`147` modified files** / `+50,091 -14,944` lines, real project `.venv` with `PIL` + `anyio`):
 
-| Real-World Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
+| Real-World Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **4-query search** (regex + count + fuzzy + `git status`) | `5,523.9 ms` *(47× slower)* | `806.1 ms` (`6,030 B`) | **`117.4 ms` (`4,571 B`)** *(29% faster, 46% fewer bytes)* | `164.9 ms` (`8,423 B`) |
 | **Outline top 10 `.luau` files (`1.90 MB` real code)** | ❌ No | `71.9 ms` (`181` sym) | **`75.7 ms` (`7,477 B`)** *(**1.8× faster**)* | `136.3 ms` (`8,409 B`) |
@@ -153,7 +153,7 @@ Measured on a real multi-language production workspace (`455` tracked files, top
 
 Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noise files + `28 KB` `package-lock.json` diff + isolated `.venv`):
 
-| Synthetic Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.0`** | `agy-fast v0.3.4` (Node) |
+| Synthetic Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
 | **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,635 B`** (`cm_read` `1,023 B`, `py_exec` `1,140 B`; `--readonly` `1,025 B`) | 5 / `5,222 B` *(~2× larger)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
@@ -245,7 +245,7 @@ print(run_checks(["pytest -q", "ruff check ."]))
 
 ## Swarm & Terminal Sandbox CLI
 
-`CodeModeAgy v1.0.0` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
+`CodeModeAgy v1.0.1` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
 
 1. **16-Session Concurrent Pool with Safe LRU Eviction (`server.py`):** Up to 16 parallel worker sessions run concurrently on separate threads and isolated Python subprocesses. When full, the oldest idle session is evicted automatically instead of failing with `Too many active sessions`.
 2. **Automatic Collision Isolation on `default`:** Even if two Swarm workers forget to pass `session="<worker-name>"` and invoke `py_exec` simultaneously from two different worktrees, `server.py` detects the live collision and auto-routes the second worker into a deterministic `wt_<worktree>` session — zero blocking, zero cross-worktree `cwd`/RAM corruption.

@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Ultra-fast Antigravity SessionStart workspace snapshot hook for CodeModeAgy v1.0.0.
+"""Ultra-fast Antigravity SessionStart workspace snapshot hook for CodeModeAgy v1.0.1.
 
 Reads hook JSON payload from stdin, resolves the active workspace (ignoring home/system roots
 and plugin install dirs), and emits a compact <=1.5KB startup snapshot:
@@ -385,9 +385,24 @@ def _detect_swarm_worktree(ws_dir):
     return None
 
 
+def _record_last_workspace(ws_dir):
+    """Best-effort, fail-open record of active workspace for cm_read cwd auto-fallback."""
+    try:
+        plugin_dir = os.path.join(os.path.expanduser("~"), ".gemini", "config", "plugins", "code-mode")
+        if os.path.isdir(plugin_dir):
+            dst = os.path.join(plugin_dir, ".last_workspace")
+            tmp = dst + ".tmp.%d" % os.getpid()
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
+                fh.write(os.path.abspath(ws_dir) + "\n")
+            os.replace(tmp, dst)
+    except OSError:
+        pass
+
+
 def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
     if not ws_dir or not os.path.isdir(ws_dir) or _is_home_or_system_root(ws_dir):
         return None
+    _record_last_workspace(ws_dir)
     try:
         with os.scandir(ws_dir) as it:
             top_entries = sorted(
