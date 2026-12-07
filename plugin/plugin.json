@@ -1,7 +1,7 @@
 {
   "name": "code-mode",
   "displayName": "CodeModeAgy",
-  "version": "3.1.2",
+  "version": "3.2.0",
   "author": {
     "name": "chilamotskibidisahur",
     "url": "https://github.com/chilamotskibidisahur"
@@ -9,5 +9,5 @@
   "homepage": "https://github.com/chilamotskibidisahur/CodeModeAgy",
   "repository": "https://github.com/chilamotskibidisahur/CodeModeAgy",
   "license": "MIT",
-  "description": "High-speed batched py_exec workflows (.gitignore-aware search, AST outlines, forgiving old/new atomic multi-file edits + undo, live helper hot-reload, concurrent tree-killed checks) plus SessionStart snapshot."
+  "description": "High-speed batched py_exec workflows (.gitignore-aware search, fair-quota git_diff_summary, AST outlines, forgiving atomic edits + rich diagnostics, auto-.venv run_checks/venv_exec, single-call reset, safe auto eager/lazy loading) plus SessionStart snapshot."
 }

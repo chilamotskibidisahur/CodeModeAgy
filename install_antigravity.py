@@ -4,10 +4,11 @@
 
 Usage:
   python install_antigravity.py                       # Dry run: print JSON snippet & detected paths
-  python install_antigravity.py --write               # Install MCP entry + plugin rules (preserves saved eager/lazy mode)
-  python install_antigravity.py --write --lazy        # Install in Lazy mode (call_mcp_tool; immune to eager-budget eviction)
-  python install_antigravity.py --write --eager       # Install in Eager mode (direct mcp_code-mode_py_exec)
-  python install_antigravity.py --tool-loading lazy   # Alias for --lazy (or eager)
+  python install_antigravity.py --write               # Install MCP entry + plugin rules (default: auto mode)
+  python install_antigravity.py --write --auto        # Auto-pick eager (<8 MCPs) vs lazy (>=8 MCPs or agy-fast)
+  python install_antigravity.py --write --lazy        # Force Lazy mode (call_mcp_tool; immune to eager-budget eviction)
+  python install_antigravity.py --write --eager       # Force Eager mode (direct mcp_code-mode_py_exec)
+  python install_antigravity.py --tool-loading auto   # Alias for --auto / --eager / --lazy
   python install_antigravity.py --doctor              # Verify installation, schema size, conflicts & live JSON-RPC check
   python install_antigravity.py --uninstall           # Remove MCP entry + plugin rules (with backups)
 """
@@ -45,16 +46,106 @@ MCP_CANDIDATES = [
 PLUGIN_DIR = os.path.join(HOME, ".gemini", "config", "plugins", "code-mode")
 PREFS_PATH = os.path.join(PLUGIN_DIR, ".codemode_prefs.json")
 BACKUP_DIR = os.path.join(HOME, ".gemini", "config", "backups")
-VALID_TOOL_LOADING = ("eager", "lazy")
+VALID_TOOL_LOADING = ("auto", "eager", "lazy")
 EAGER_SCHEMA_LIMIT_BYTES = 1280
+AUTO_SERVER_THRESHOLD = 8
+AUTO_OTHER_EAGER_THRESHOLD = 4
 
 
-def build_entry(tool_loading="eager"):
+def _read_json_safe(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _count_servers_and_eager(servers, exclude_code_mode=False):
+    srv_count = 0
+    eager_count = 0
+    if not isinstance(servers, dict):
+        return 0, 0
+    for name, srv in servers.items():
+        if not isinstance(srv, dict) or srv.get("disabled") is True:
+            continue
+        srv_count += 1
+        if exclude_code_mode and name == "code-mode":
+            continue
+        tools = srv.get("tools")
+        if isinstance(tools, dict):
+            for meta in tools.values():
+                if isinstance(meta, dict) and meta.get("eager") is True and meta.get("enabled") is not False:
+                    eager_count += 1
+    return srv_count, eager_count
+
+
+def assess_host_mcp_pressure():
+    """Inspect Antigravity global & plugin MCP configs (read-only) to recommend eager vs lazy."""
+    global_servers = 0
+    other_eager = 0
+    has_code_mode = False
+    for path in MCP_CANDIDATES:
+        if not os.path.exists(path):
+            continue
+        data = _read_json_safe(path)
+        if not isinstance(data, dict):
+            continue
+        servers = data.get("mcpServers") or {}
+        if isinstance(servers, dict):
+            sc, ec = _count_servers_and_eager(servers, exclude_code_mode=True)
+            global_servers = max(global_servers, sc)
+            other_eager += ec
+            if "code-mode" in servers:
+                has_code_mode = True
+
+    host_cfg = _read_json_safe(os.path.join(HOME, ".gemini", "config", "config.json")) or {}
+    plugins_meta = host_cfg.get("plugins") if isinstance(host_cfg.get("plugins"), dict) else {}
+    plugins_root = os.path.join(HOME, ".gemini", "config", "plugins")
+    plugin_servers = 0
+    agy_fast_enabled = False
+    if os.path.isdir(plugins_root):
+        for pname in sorted(os.listdir(plugins_root)):
+            pdir = os.path.join(plugins_root, pname)
+            if not os.path.isdir(pdir):
+                continue
+            pmeta = plugins_meta.get(pname)
+            if isinstance(pmeta, dict) and pmeta.get("enabled") is False:
+                continue
+            pjson = _read_json_safe(os.path.join(pdir, "plugin.json"))
+            if isinstance(pjson, dict) and pjson.get("disabled") is True and not (isinstance(pmeta, dict) and pmeta.get("enabled") is True):
+                continue
+            if pname.lower() == "agy-fast":
+                agy_fast_enabled = True
+            pmcp = _read_json_safe(os.path.join(pdir, "mcp_config.json"))
+            if isinstance(pmcp, dict):
+                sc, ec = _count_servers_and_eager(pmcp.get("mcpServers") or {}, exclude_code_mode=True)
+                plugin_servers += sc
+                other_eager += ec
+
+    total_servers = global_servers + plugin_servers + (0 if has_code_mode else 1)
+    reasons = []
+    if agy_fast_enabled:
+        reasons.append("overlapping plugin 'agy-fast' is enabled")
+    if total_servers >= AUTO_SERVER_THRESHOLD:
+        reasons.append("%d MCP servers >= %d threshold" % (total_servers, AUTO_SERVER_THRESHOLD))
+    if other_eager >= AUTO_OTHER_EAGER_THRESHOLD:
+        reasons.append("%d other eager tools >= %d threshold" % (other_eager, AUTO_OTHER_EAGER_THRESHOLD))
+    recommended = "lazy" if reasons else "eager"
+    return {
+        "server_count": total_servers,
+        "other_eager_tools": other_eager,
+        "agy_fast_enabled": agy_fast_enabled,
+        "recommended": recommended,
+        "reasons": reasons,
+    }
+
+
+def build_entry(effective_mode="eager"):
     entry = {
         "command": PYTHON,
         "args": ["-u", SERVER],
     }
-    if tool_loading == "eager":
+    if effective_mode == "eager":
         entry["tools"] = {
             "py_exec": {
                 "eager": True,
@@ -64,7 +155,7 @@ def build_entry(tool_loading="eager"):
 
 
 def parse_tool_loading_cli(argv):
-    """Parse --lazy / --eager / --tool-loading eager|lazy from argv.
+    """Parse --auto / --lazy / --eager / --tool-loading auto|eager|lazy from argv.
 
     Returns (mode_or_None, error_or_None).
     """
@@ -73,20 +164,22 @@ def parse_tool_loading_cli(argv):
     while i < len(argv):
         arg = argv[i]
         val = None
-        if arg == "--lazy":
+        if arg == "--auto":
+            val = "auto"
+        elif arg == "--lazy":
             val = "lazy"
         elif arg == "--eager":
             val = "eager"
         elif arg == "--tool-loading":
             if i + 1 >= len(argv):
-                return None, "Missing value after --tool-loading (expected: eager | lazy)"
+                return None, "Missing value after --tool-loading (expected: auto | eager | lazy)"
             i += 1
             val = argv[i].strip().lower()
         elif arg.startswith("--tool-loading="):
             val = arg.split("=", 1)[1].strip().lower()
         if val is not None:
             if val not in VALID_TOOL_LOADING:
-                return None, "Invalid tool-loading value %r (expected: eager | lazy)" % (val,)
+                return None, "Invalid tool-loading value %r (expected: auto | eager | lazy)" % (val,)
             if chosen is not None and chosen != val:
                 return None, "Conflicting tool-loading flags: %r vs %r" % (chosen, val)
             chosen = val
@@ -95,22 +188,19 @@ def parse_tool_loading_cli(argv):
 
 
 def load_saved_tool_loading():
-    try:
-        with open(PREFS_PATH, "r", encoding="utf-8") as fh:
-            data = json.load(fh)
+    data = _read_json_safe(PREFS_PATH)
+    if isinstance(data, dict):
         val = str(data.get("toolLoading") or "").strip().lower()
         if val in VALID_TOOL_LOADING:
             return val
-    except (OSError, ValueError, AttributeError):
-        pass
     return None
 
 
-def save_tool_loading(mode):
+def save_tool_loading(pref_mode, resolved_mode):
     try:
         os.makedirs(PLUGIN_DIR, exist_ok=True)
         with open(PREFS_PATH, "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"toolLoading": mode}, fh, ensure_ascii=False, indent=2)
+            json.dump({"toolLoading": pref_mode, "resolvedMode": resolved_mode}, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
     except OSError:
         pass
@@ -127,19 +217,39 @@ def infer_entry_tool_loading(entry):
     return "lazy"
 
 
-def resolve_tool_loading(cli_mode, existing_entry=None):
+def resolve_tool_loading(cli_mode, existing_entry=None, assessment=None):
+    """Return (pref_mode, effective_mode, detail_str)."""
+    if assessment is None:
+        assessment = assess_host_mcp_pressure()
+
     if cli_mode in VALID_TOOL_LOADING:
-        return cli_mode
-    env_mode = (os.environ.get("CODEMODE_TOOL_LOADING") or "").strip().lower()
-    if env_mode in VALID_TOOL_LOADING:
-        return env_mode
-    saved = load_saved_tool_loading()
-    if saved in VALID_TOOL_LOADING:
-        return saved
-    inferred = infer_entry_tool_loading(existing_entry)
-    if inferred in VALID_TOOL_LOADING:
-        return inferred
-    return "eager"
+        pref = cli_mode
+    else:
+        env_mode = (os.environ.get("CODEMODE_TOOL_LOADING") or "").strip().lower()
+        if env_mode in VALID_TOOL_LOADING:
+            pref = env_mode
+        else:
+            saved = load_saved_tool_loading()
+            if saved in VALID_TOOL_LOADING:
+                pref = saved
+            else:
+                inferred = infer_entry_tool_loading(existing_entry)
+                if inferred == "lazy":
+                    # Preserve manually configured lazy entries across upgrades
+                    pref = "lazy"
+                else:
+                    pref = "auto"
+
+    if pref == "auto":
+        effective = assessment["recommended"]
+        if assessment["reasons"]:
+            detail = "auto -> %s (%s)" % (effective, "; ".join(assessment["reasons"]))
+        else:
+            detail = "auto -> %s (%d MCP server(s); light setup)" % (effective, assessment["server_count"])
+    else:
+        effective = pref
+        detail = "%s (explicit)" % pref
+    return pref, effective, detail
 
 
 def _unique_backup_path(base_path):
@@ -151,11 +261,11 @@ def _unique_backup_path(base_path):
     return cand
 
 
-def snippet(tool_loading="eager"):
-    return json.dumps({"mcpServers": {"code-mode": build_entry(tool_loading)}}, ensure_ascii=False, indent=2)
+def snippet(effective_mode="eager"):
+    return json.dumps({"mcpServers": {"code-mode": build_entry(effective_mode)}}, ensure_ascii=False, indent=2)
 
 
-def install_plugin(tool_loading="eager"):
+def install_plugin(pref_mode="auto", effective_mode="eager"):
     if not os.path.isdir(PLUGIN_SRC):
         print("Plugin folder not found, skipping:", PLUGIN_SRC)
         return
@@ -165,9 +275,7 @@ def install_plugin(tool_loading="eager"):
         src = os.path.join(plugins_root, name)
         if name.startswith("code-mode.bak-") and os.path.isdir(src):
             os.makedirs(BACKUP_DIR, exist_ok=True)
-            dst = os.path.join(BACKUP_DIR, name)
-            if os.path.exists(dst):
-                dst = dst + "-" + time.strftime("%H%M%S")
+            dst = _unique_backup_path(os.path.join(BACKUP_DIR, name))
             shutil.move(src, dst)
             print("Moved legacy plugin backup:", dst)
     if os.path.isdir(PLUGIN_DIR):
@@ -177,7 +285,6 @@ def install_plugin(tool_loading="eager"):
         print("Backed up plugin:", backup)
     shutil.copytree(PLUGIN_SRC, PLUGIN_DIR, dirs_exist_ok=True)
     # Use bare `python` when available on PATH so hooks.json works identically in CMD, PowerShell, and Git Bash.
-    # (Forward-slash drive paths like C:/.../python.exe break cmd.exe; quoted paths break PowerShell.)
     if shutil.which("python"):
         py_cmd = "python"
     elif " " not in PYTHON:
@@ -199,7 +306,7 @@ def install_plugin(tool_loading="eager"):
     with open(os.path.join(PLUGIN_DIR, "hooks.json"), "w", encoding="utf-8", newline="\n") as fh:
         json.dump(hooks_payload, fh, ensure_ascii=False, indent=2)
         fh.write("\n")
-    save_tool_loading(tool_loading)
+    save_tool_loading(pref_mode, effective_mode)
     print("Installed plugin:", PLUGIN_DIR)
 
 
@@ -220,7 +327,7 @@ def do_uninstall(no_plugin=False):
             shutil.copy2(path, backup)
             print("Backed up MCP config:", backup)
             del servers["code-mode"]
-            with open(path, "w", encoding="utf-8") as fh:
+            with open(path, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump(data, fh, ensure_ascii=False, indent=2)
                 fh.write("\n")
             print("Removed 'code-mode' from:", path)
@@ -240,29 +347,6 @@ def do_uninstall(no_plugin=False):
     else:
         print("\nUninstall complete. Restart Antigravity to apply changes.")
     return 0
-
-
-def _read_json_safe(path):
-    try:
-        with open(path, "r", encoding="utf-8") as fh:
-            return json.load(fh)
-    except (OSError, ValueError):
-        return None
-
-
-def _count_eager_tools_in_servers(servers):
-    total = 0
-    if not isinstance(servers, dict):
-        return 0
-    for srv in servers.values():
-        if not isinstance(srv, dict) or srv.get("disabled") is True:
-            continue
-        tools = srv.get("tools")
-        if isinstance(tools, dict):
-            for meta in tools.values():
-                if isinstance(meta, dict) and meta.get("eager") is True and meta.get("enabled") is not False:
-                    total += 1
-    return total
 
 
 def do_doctor():
@@ -285,8 +369,6 @@ def do_doctor():
     check(os.path.exists(SESSION_START), "session_start.py", SESSION_START)
 
     mcp_installed = []
-    global_server_count = 0
-    total_eager_tools = 0
     for path in MCP_CANDIDATES:
         if not os.path.exists(path):
             continue
@@ -295,8 +377,6 @@ def do_doctor():
             continue
         servers = data.get("mcpServers") or {}
         if isinstance(servers, dict):
-            global_server_count = max(global_server_count, len(servers))
-            total_eager_tools += _count_eager_tools_in_servers(servers)
             entry = servers.get("code-mode")
             if isinstance(entry, dict):
                 mcp_installed.append((path, entry))
@@ -307,6 +387,7 @@ def do_doctor():
         mcp_installed[0][0] if mcp_installed else "run --write to register",
     )
     active_mode = "eager"
+    saved_pref = load_saved_tool_loading() or "auto"
     if mcp_installed:
         entry = mcp_installed[0][1]
         args = entry.get("args") or []
@@ -324,10 +405,11 @@ def do_doctor():
         check(
             py_enabled,
             "py_exec enabled in mcp_config.json",
-            "mode=%s%s"
+            "mode=%s (pref=%s%s)"
             % (
                 active_mode,
-                " (call_mcp_tool; immune to eager-budget eviction)" if active_mode == "lazy" else " (direct eager tool)",
+                saved_pref,
+                "; call_mcp_tool — immune to eager-budget eviction" if active_mode == "lazy" else "; direct eager tool",
             ),
         )
 
@@ -336,36 +418,18 @@ def do_doctor():
     check(os.path.isfile(plugin_rules), "Antigravity plugin rules", plugin_rules)
     check(os.path.isfile(plugin_hooks), "Antigravity SessionStart hooks.json", plugin_hooks)
 
-    # Check Antigravity host plugin conflicts & eager-budget pressure (advisory warnings)
-    host_cfg = _read_json_safe(os.path.join(HOME, ".gemini", "config", "config.json")) or {}
-    plugins_meta = host_cfg.get("plugins") if isinstance(host_cfg.get("plugins"), dict) else {}
-    plugins_root = os.path.join(HOME, ".gemini", "config", "plugins")
-    agy_fast_enabled = False
-    if os.path.isdir(plugins_root):
-        for pname in sorted(os.listdir(plugins_root)):
-            pdir = os.path.join(plugins_root, pname)
-            if not os.path.isdir(pdir):
-                continue
-            pmeta = plugins_meta.get(pname)
-            if isinstance(pmeta, dict) and pmeta.get("enabled") is False:
-                continue
-            if pname.lower() == "agy-fast":
-                agy_fast_enabled = True
-            pmcp = _read_json_safe(os.path.join(pdir, "mcp_config.json"))
-            if isinstance(pmcp, dict):
-                total_eager_tools += _count_eager_tools_in_servers(pmcp.get("mcpServers") or {})
-
-    if agy_fast_enabled:
+    assessment = assess_host_mcp_pressure()
+    if assessment["agy_fast_enabled"]:
         warn(
             "Overlapping plugin 'agy-fast' is also enabled",
             "running both increases Antigravity eager-tool budget pressure and runs duplicate SessionStart hooks/AGENTS.md. "
-            "Disable one plugin or switch CodeModeAgy to lazy: python install_antigravity.py --write --lazy",
+            "Disable one plugin or run: python install_antigravity.py --write --auto",
         )
-    if active_mode == "eager" and (global_server_count >= 10 or total_eager_tools >= 5):
+    if active_mode == "eager" and assessment["recommended"] == "lazy":
         warn(
             "High MCP / eager tool footprint detected",
-            "%d servers, %d eager tools declared. If Antigravity ever reports 'tool py_exec is not enabled' (eager eviction), "
-            "switch to Lazy mode: python install_antigravity.py --write --lazy" % (global_server_count, total_eager_tools),
+            "%s. Switch to Auto/Lazy mode to prevent 'tool py_exec is not enabled' eviction: "
+            "python install_antigravity.py --write --auto" % "; ".join(assessment["reasons"]),
         )
 
     # Live SessionStart hook smoke test
@@ -433,7 +497,8 @@ def do_doctor():
                     "arguments": {
                         "code": (
                             "assert all(callable(globals().get(k)) for k in "
-                            "('find_files','grep','fuzzy_files','git','batch_search','outline','read_slices','apply_edits','undo_edits','run_checks','state'))\n"
+                            "('find_files','grep','fuzzy_files','git','git_diff_summary','batch_search',"
+                            "'outline','read_slices','apply_edits','undo_edits','run_checks','use_venv','venv_exec','state'))\n"
                             "print(len(find_files('*.py')), state().splitlines()[0])"
                         ),
                         "cwd": BASE,
@@ -485,15 +550,20 @@ def main():
             if isinstance(ent, dict):
                 existing_entry = ent
                 break
-    tool_loading = resolve_tool_loading(cli_mode, existing_entry=existing_entry)
+    assessment = assess_host_mcp_pressure()
+    pref_mode, effective_mode, loading_detail = resolve_tool_loading(
+        cli_mode,
+        existing_entry=existing_entry,
+        assessment=assessment,
+    )
 
     print("Python :", PYTHON)
     print("Server :", SERVER)
     print("Plugin :", PLUGIN_SRC)
-    print("Loading:", tool_loading)
+    print("Loading:", loading_detail)
     print("Exists :", os.path.exists(PYTHON), "/", os.path.exists(SERVER), "/", os.path.isdir(PLUGIN_SRC))
     print()
-    print(snippet(tool_loading))
+    print(snippet(effective_mode))
     print()
 
     if not write_mode:
@@ -511,7 +581,7 @@ def main():
         return 0
 
     targets = found if found else [default_gemini_cfg]
-    entry = build_entry(tool_loading)
+    entry = build_entry(effective_mode)
     for path in targets:
         try:
             if os.path.exists(path):
@@ -538,12 +608,12 @@ def main():
         with open(path, "w", encoding="utf-8", newline="\n") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
             fh.write("\n")
-        print("Updated MCP config (%s mode):" % tool_loading, path)
+        print("Updated MCP config (%s):" % loading_detail, path)
 
     if not no_plugin:
-        install_plugin(tool_loading=tool_loading)
+        install_plugin(pref_mode=pref_mode, effective_mode=effective_mode)
     else:
-        save_tool_loading(tool_loading)
+        save_tool_loading(pref_mode, effective_mode)
 
     print("\nDone. Restart Antigravity (or open a New Chat) to load the updated MCP tools and rules.")
     return 0

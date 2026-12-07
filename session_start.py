@@ -277,6 +277,87 @@ def _detect_oversized_rules(ws_dir):
     )
 
 
+def _read_json_quiet(path):
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            return json.load(fh)
+    except (OSError, ValueError):
+        return None
+
+
+def _detect_eager_eviction_risk():
+    """Read-only check (<3ms): warn only when code-mode is Eager on a heavy MCP host."""
+    home = os.path.expanduser("~")
+    cfg_dir = os.path.join(home, ".gemini", "config")
+    mcp_data = _read_json_quiet(os.path.join(cfg_dir, "mcp_config.json"))
+    if not isinstance(mcp_data, dict):
+        return None
+    servers = mcp_data.get("mcpServers")
+    if not isinstance(servers, dict):
+        return None
+    cm = servers.get("code-mode")
+    if not isinstance(cm, dict):
+        return None
+    cm_tools = cm.get("tools")
+    is_eager = isinstance(cm_tools, dict) and isinstance(cm_tools.get("py_exec"), dict) and cm_tools["py_exec"].get("eager") is True
+    if not is_eager:
+        return None
+
+    server_count = 0
+    other_eager = 0
+    for name, srv in servers.items():
+        if not isinstance(srv, dict) or srv.get("disabled") is True:
+            continue
+        server_count += 1
+        if name == "code-mode":
+            continue
+        tools = srv.get("tools")
+        if isinstance(tools, dict):
+            for meta in tools.values():
+                if isinstance(meta, dict) and meta.get("eager") is True and meta.get("enabled") is not False:
+                    other_eager += 1
+
+    host_cfg = _read_json_quiet(os.path.join(cfg_dir, "config.json")) or {}
+    pmeta_map = host_cfg.get("plugins") if isinstance(host_cfg.get("plugins"), dict) else {}
+    plugins_root = os.path.join(cfg_dir, "plugins")
+    agy_fast = False
+    if os.path.isdir(plugins_root):
+        try:
+            for pname in os.listdir(plugins_root):
+                pdir = os.path.join(plugins_root, pname)
+                if not os.path.isdir(pdir):
+                    continue
+                pm = pmeta_map.get(pname)
+                if isinstance(pm, dict) and pm.get("enabled") is False:
+                    continue
+                if pname.lower() == "agy-fast":
+                    agy_fast = True
+                pmcp = _read_json_quiet(os.path.join(pdir, "mcp_config.json"))
+                if isinstance(pmcp, dict) and isinstance(pmcp.get("mcpServers"), dict):
+                    for srv in pmcp["mcpServers"].values():
+                        if not isinstance(srv, dict) or srv.get("disabled") is True:
+                            continue
+                        server_count += 1
+                        tools = srv.get("tools")
+                        if isinstance(tools, dict):
+                            for meta in tools.values():
+                                if isinstance(meta, dict) and meta.get("eager") is True and meta.get("enabled") is not False:
+                                    other_eager += 1
+        except OSError:
+            pass
+
+    reasons = []
+    if agy_fast:
+        reasons.append("agy-fast overlap")
+    if server_count >= 8:
+        reasons.append("%d MCP servers" % server_count)
+    if other_eager >= 4:
+        reasons.append("%d other eager tools" % other_eager)
+    if not reasons:
+        return None
+    return "[code-mode eager-risk] %s while py_exec is Eager — run: python install_antigravity.py --write --auto" % ", ".join(reasons)
+
+
 def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
     if not ws_dir or not os.path.isdir(ws_dir) or _is_home_or_system_root(ws_dir):
         return None
@@ -296,6 +377,7 @@ def build_snapshot(ws_dir, max_bytes=MAX_SNAPSHOT_BYTES):
         _manifest_summary(ws_dir, top_names),
         _shallow_tree(ws_dir, top_entries),
         _detect_oversized_rules(ws_dir),
+        _detect_eager_eviction_risk(),
     ]
     sections = [s for s in sections if s]
     if len(sections) <= 1:

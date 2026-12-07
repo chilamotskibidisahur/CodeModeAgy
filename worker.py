@@ -48,6 +48,8 @@ cm_helpers.bind_state(STATE, _BUILTIN_NAMES)
 
 _EXEC_SEQ = 0
 _CACHE_KEYS = []
+_LAST_REPO_ROOT = None
+_DRIFT_LAST_NOTIFIED = 0
 _WORKER_FILE = os.path.normcase(os.path.abspath(__file__))
 _HELPERS_PATH = os.path.abspath(cm_helpers.__file__)
 _HELPERS_FILE = os.path.normcase(_HELPERS_PATH)
@@ -237,8 +239,20 @@ def _timeout_preview(text, limit, label="output"):
     )
 
 
+def _detect_repo_root(path):
+    cur = os.path.abspath(path)
+    for _ in range(8):
+        if os.path.exists(os.path.join(cur, ".git")):
+            return os.path.normcase(cur)
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return None
+
+
 def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, session_name="default"):
-    global _EXEC_SEQ
+    global _EXEC_SEQ, _LAST_REPO_ROOT, _DRIFT_LAST_NOTIFIED
     try:
         limit = int(max_chars)
     except (TypeError, ValueError):
@@ -300,9 +314,16 @@ def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, se
     has_value = False
     ok = True
     reloaded = []
+    state_note = None
     try:
         if cwd:
             os.chdir(cwd)
+        cur_repo = _detect_repo_root(os.getcwd())
+        user_var_count = sum(1 for k in STATE if not k.startswith("_") and k not in _BUILTIN_NAMES)
+        if cur_repo and _LAST_REPO_ROOT and cur_repo != _LAST_REPO_ROOT and user_var_count > 0:
+            state_note = "[state note] cwd switched repo while %d user var(s) remain in RAM — pass reset=True for a clean task." % user_var_count
+        if cur_repo:
+            _LAST_REPO_ROOT = cur_repo
         _hot_reload_helpers_if_updated(reloaded)
         _reload_changed_modules(reloaded)
         _EXEC_SEQ += 1
@@ -382,6 +403,13 @@ def execute_and_send(code, cwd=None, max_chars=DEFAULT_MAX_CHARS, timeout=60, se
             "value": val_repr,
             "has_value": has_value,
         }
+        if not state_note:
+            uv = sum(1 for k in STATE if not k.startswith("_") and k not in _BUILTIN_NAMES)
+            if _EXEC_SEQ >= 25 and uv >= 12 and (_EXEC_SEQ - _DRIFT_LAST_NOTIFIED) >= 25:
+                _DRIFT_LAST_NOTIFIED = _EXEC_SEQ
+                state_note = "[state note] session has %d user vars across %d calls — pass reset=True to clear stale RAM." % (uv, _EXEC_SEQ)
+        if state_note:
+            result["state_note"] = state_note
         if reloaded:
             result["reloaded"] = reloaded
         REAL_STDOUT.write(json.dumps(result, ensure_ascii=False) + "\n")

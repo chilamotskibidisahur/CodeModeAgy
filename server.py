@@ -28,7 +28,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 8
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "3.1.2"
+SERVER_VERSION = "3.2.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -272,12 +272,10 @@ TOOLS = [
     {
         "name": "py_exec",
         "description": (
-            "Run Python code in a PERSISTENT session keeping variables, imports, and functions "
-            "(auto-reloads edited local .py modules + cm_helpers). Preloaded helpers: find_files, grep, fuzzy_files, "
-            "git (read-only), batch_search, outline, read_slices, "
-            "apply_edits([{'path':'f','old':'...','new':'...'}], verify='...'), "
-            "undo_edits, run_checks, grep_out, read_json, tree, state. "
-            "Shared 8800B UTF-8 inline cap (full text in _last_out/_last_err)."
+            "Run Python in a PERSISTENT session (auto-reloads local .py + cm_helpers). "
+            "Helpers: find_files, grep, fuzzy_files, git, git_diff_summary, batch_search, outline, read_slices, "
+            "apply_edits, undo_edits, run_checks (auto .venv), use_venv, venv_exec, grep_out, read_json, tree, state. "
+            "Shared 8800B inline cap (full output in _last_out/_last_err)."
         ),
         "inputSchema": {
             "type": "object",
@@ -285,16 +283,21 @@ TOOLS = [
                 "code": {"type": "string", "description": "Python code to execute."},
                 "cwd": {
                     "type": "string",
-                    "description": "Working directory (optional; persisted across subsequent calls in the session).",
+                    "description": "Working directory (persisted in session).",
                 },
                 "session": {
                     "type": "string",
-                    "description": "Optional session name (default 'default') to isolate parallel work.",
+                    "description": "Session name (default 'default').",
                     "default": "default",
+                },
+                "reset": {
+                    "type": "boolean",
+                    "description": "Clear session RAM before running code.",
+                    "default": False,
                 },
                 "max_chars": {
                     "type": "integer",
-                    "description": "Smart Overflow UTF-8 inline limit (500-50000, default 8800 anti-spill; full output saved in _last_out).",
+                    "description": "Inline UTF-8 cap (500-50000, default 8800).",
                     "default": DEFAULT_MAX_CHARS,
                 },
                 "timeout": {
@@ -362,11 +365,15 @@ def do_py_exec(args):
     worker, err = get_worker(session)
     if err:
         return text_result(err, True)
+    if args.get("reset") is True:
+        worker.reset()
 
     result = worker.call(code, timeout, cwd, max_chars=max_chars)
     parts = []
     if result.get("worker_note"):
         parts.append(result["worker_note"])
+    if result.get("state_note"):
+        parts.append(result["state_note"])
     if result.get("reloaded"):
         parts.append("[reloaded] " + ", ".join(result["reloaded"]))
     if result.get("stdout"):
@@ -428,7 +435,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v3.1.2: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
+                    "CodeModeAgy v3.2.0: pack batched searches, multi-file outlines/slices, atomic multi-file edits + verify, "
                     "and concurrent checks into one py_exec call (keep 1-2 small <=800-line reads on built-in read_file). "
                     "Preloaded helpers: find_files, grep, fuzzy_files, git (read-only), batch_search, outline, read_slices, "
                     "apply_edits, undo_edits, run_checks, grep_out, read_json, tree, state. "

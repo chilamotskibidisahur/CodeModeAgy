@@ -1002,6 +1002,200 @@ def git(*args, cwd=None, timeout=15):
         raise RuntimeError("git %s failed (exit %d): %s" % (validated[0], proc.returncode, err.strip()))
     return (out + ("\n" + err if err.strip() and proc.returncode != 0 else "")).rstrip()
 
+_LOW_SIGNAL_DIFF_NAMES = frozenset({
+    "package-lock.json",
+    "pnpm-lock.yaml",
+    "yarn.lock",
+    "cargo.lock",
+    "poetry.lock",
+    "uv.lock",
+    "composer.lock",
+    "gemfile.lock",
+    "podfile.lock",
+})
+_LOW_SIGNAL_DIFF_EXTS = frozenset({".min.js", ".min.css", ".map", ".svg", ".snap"})
+
+
+def _is_low_signal_diff_path(rel_path):
+    p = rel_path.replace("\\", "/").strip()
+    low = p.lower()
+    base = os.path.basename(low)
+    if base in _LOW_SIGNAL_DIFF_NAMES:
+        return True
+    if any(low.endswith(ext) for ext in _LOW_SIGNAL_DIFF_EXTS):
+        return True
+    if "_audit_snapshot/" in low or low.startswith("_audit_snapshot/"):
+        return True
+    return False
+
+
+def _extract_diff_file_path(block):
+    first = block.splitlines()[0] if block else ""
+    m = re.match(r"^diff --git a/(.+?) b/(.+)$", first)
+    if m:
+        return m.group(2)
+    for line in block.splitlines()[:6]:
+        if line.startswith("+++ b/"):
+            return line[6:].strip()
+        if line.startswith("--- a/"):
+            return line[6:].strip()
+    return "unknown"
+
+
+def _run_git_raw(args, cwd=None, timeout=15):
+    work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
+    cmd = ["git"] + _HARDENED_GIT_PREFIX + list(args)
+    return subprocess.run(
+        cmd,
+        cwd=work_dir,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=max(1.0, min(float(timeout), 60.0)),
+    )
+
+
+def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=False, cwd=None, timeout=15):
+    """Return a fair-quota git diff summary that never silently drops middle code files.
+
+    Always prints full `--stat` first, deprioritizes bulky lockfiles/generated artifacts,
+    and allocates remaining UTF-8 byte budget fairly across every modified code file.
+    """
+    max_b = max(1200, min(int(max_bytes or 7800), 45000))
+    ctx = max(0, min(int(context if context is not None else 2), 10))
+    path_list = [paths] if isinstance(paths, str) else list(paths or [])
+    for p in path_list:
+        if str(p).startswith("-"):
+            raise ValueError("Invalid path in git_diff_summary: %r" % (p,))
+    if rev is not None and str(rev).startswith("-"):
+        raise ValueError("Invalid rev in git_diff_summary: %r" % (rev,))
+
+    base_args = ["diff", "--no-color", "--no-ext-diff"]
+    if staged:
+        base_args.append("--cached")
+    elif rev:
+        base_args.append(str(rev))
+
+    stat_args = base_args + ["--stat=100,80"]
+    patch_args = base_args + ["-U%d" % ctx]
+    if path_list:
+        stat_args += ["--"] + [str(p) for p in path_list]
+        patch_args += ["--"] + [str(p) for p in path_list]
+
+    p_stat = _run_git_raw(stat_args, cwd=cwd, timeout=timeout)
+    if p_stat.returncode != 0 and rev == "HEAD" and not staged:
+        # Unborn branch / no HEAD commit yet: fallback to working tree diff
+        base_args = ["diff", "--no-color", "--no-ext-diff"]
+        stat_args = base_args + ["--stat=100,80"] + (["--"] + [str(p) for p in path_list] if path_list else [])
+        patch_args = base_args + ["-U%d" % ctx] + (["--"] + [str(p) for p in path_list] if path_list else [])
+        p_stat = _run_git_raw(stat_args, cwd=cwd, timeout=timeout)
+
+    stat_out = strip_ansi(p_stat.stdout).strip()
+    if p_stat.returncode != 0 and not stat_out:
+        raise RuntimeError("git diff failed: %s" % strip_ansi(p_stat.stderr).strip())
+    if not stat_out:
+        return "[git_diff_summary] No changes."
+
+    p_patch = _run_git_raw(patch_args, cwd=cwd, timeout=timeout)
+    raw_patch = strip_ansi(p_patch.stdout)
+
+    # Split unified diff into per-file blocks
+    blocks = []
+    cur = []
+    for line in raw_patch.splitlines():
+        if line.startswith("diff --git ") and cur:
+            blocks.append("\n".join(cur))
+            cur = [line]
+        else:
+            cur.append(line)
+    if cur:
+        blocks.append("\n".join(cur))
+
+    code_items = []
+    bulky_items = []
+    for idx, blk in enumerate(blocks):
+        rel = _extract_diff_file_path(blk)
+        if _is_low_signal_diff_path(rel):
+            adds = sum(1 for l in blk.splitlines() if l.startswith("+") and not l.startswith("+++"))
+            dels = sum(1 for l in blk.splitlines() if l.startswith("-") and not l.startswith("---"))
+            bulky_items.append((idx, rel, adds, dels, blk))
+        else:
+            code_items.append((idx, rel, blk))
+
+    header = "[git_diff_summary] %d file(s) (%d code, %d deprioritized)\n%s" % (
+        len(blocks),
+        len(code_items),
+        len(bulky_items),
+        stat_out,
+    )
+    if len(header.encode("utf-8", "replace")) > max_b // 2:
+        header = slice_utf8_bytes(header, max_b // 2)
+
+    footer_lines = []
+    if bulky_items:
+        footer_lines.append("[deprioritized %d bulky/lockfile(s)]" % len(bulky_items))
+        for _, rel, adds, dels, _ in bulky_items[:12]:
+            footer_lines.append("  - %s (+%d/-%d; inspect via git('diff -- %s'))" % (rel, adds, dels, rel))
+        if len(bulky_items) > 12:
+            footer_lines.append("  ... (+%d more)" % (len(bulky_items) - 12))
+    footer = "\n".join(footer_lines)
+
+    used_b = len(header.encode("utf-8", "replace")) + (len(footer.encode("utf-8", "replace")) + 2 if footer else 0) + 32
+    rem_b = max(300, max_b - used_b)
+
+    # Water-filling fair byte quota across all code files so small files fit completely
+    # and no single giant file starves middle code files.
+    sized = [(i, len(blk.encode("utf-8", "replace"))) for i, (_, _, blk) in enumerate(code_items)]
+    alloc = {}
+    left = list(sized)
+    left.sort(key=lambda x: x[1])
+    budget_left = rem_b
+    while left:
+        share = max(180, budget_left // len(left))
+        progressed = False
+        next_left = []
+        for idx_c, sz in left:
+            if sz <= share:
+                alloc[idx_c] = sz
+                budget_left = max(0, budget_left - sz)
+                progressed = True
+            else:
+                next_left.append((idx_c, sz))
+        if not progressed:
+            even = max(180, budget_left // len(next_left))
+            for idx_c, _ in next_left:
+                alloc[idx_c] = even
+            break
+        left = next_left
+
+    rendered_blocks = []
+    for i, (_, rel, blk) in enumerate(code_items):
+        cap = alloc.get(i, 300)
+        b_len = len(blk.encode("utf-8", "replace"))
+        if b_len <= cap:
+            rendered_blocks.append(blk)
+        else:
+            note = "\n... [file diff capped: inspect full hunks via git('diff -- %s')]" % rel
+            note_b = len(note.encode("utf-8", "replace"))
+            body_cap = max(120, cap - note_b)
+            cut = slice_utf8_bytes(blk, body_cap)
+            # Cleanly trim to last newline if possible
+            nl = cut.rfind("\n")
+            if nl > len(cut) // 2:
+                cut = cut[:nl]
+            rendered_blocks.append(cut + note)
+
+    parts = [header]
+    if rendered_blocks:
+        parts.append("\n".join(rendered_blocks))
+    if footer:
+        parts.append(footer)
+    out = "\n\n".join(parts)
+    if len(out.encode("utf-8", "replace")) > max_b:
+        out = slice_utf8_bytes(out, max_b)
+    return out
+
 
 # ---------------------------------------------------------------------------
 # Concurrent Batch Search
@@ -1873,10 +2067,18 @@ def _plan_single_file_edit(spec, cwd_abs, allow_outside_cwd, want_diff):
             spans.append(custom_span)
         else:
             if len(occ) > 1 and not replace_all:
-                lines_str = ", ".join("L%d" % _offset_to_line(starts, o) for o in occ[:6])
+                norm_lines = norm.splitlines()
+                previews = []
+                for o in occ[:4]:
+                    ln = _offset_to_line(starts, o)
+                    ctx_lo = max(1, ln - 1)
+                    ctx_hi = min(len(norm_lines), ln + 1)
+                    snippet = " / ".join("L%d: %s" % (k, norm_lines[k - 1].strip()[:70]) for k in range(ctx_lo, ctx_hi + 1))
+                    previews.append("L%d [%s]" % (ln, snippet))
+                more = " (+%d more)" % (len(occ) - 4) if len(occ) > 4 else ""
                 raise ValueError(
-                    "Hunk #%d target matched %d times in %s (%s). Add surrounding context, start_line/end_line, or replace_all=True."
-                    % (hi + 1, len(occ), rel_path, lines_str)
+                    "Hunk #%d target matched %d times in %s: %s%s. Pass start_line/end_line, add 1-2 surrounding lines, or set replace_all=True."
+                    % (hi + 1, len(occ), rel_path, "; ".join(previews), more)
                 )
             for o in occ:
                 spans.append((o, o + len(t_norm), r_norm, hi + 1))
@@ -2005,6 +2207,8 @@ def apply_edits(
         lines = ["[apply_edits ABORTED — 0 files modified]"]
         for idx, msg in errors:
             lines.append("  - edit[%d]: %s" % (idx, msg))
+        if plans:
+            lines.append("  Tip: %d other file(s) validated cleanly — pass best_effort=True to apply them and retry only the failed hunk(s)." % len(plans))
         res = EditResult("\n".join(lines), ok=False, applied=[], failed=[m for _, m in errors], dry_run=dry_run)
         _STATE_REF["_edits_last"] = {"ok": False, "applied": [], "failed": res.failed, "dry_run": dry_run}
         return res
@@ -2143,11 +2347,198 @@ def undo_edits(steps=1):
     return EditResult("\n".join(lines), ok=(not errors), applied=restored, failed=errors)
 
 
+
+# ---------------------------------------------------------------------------
+# Project Virtual Environment Helpers (`use_venv`, `venv_exec`)
+# ---------------------------------------------------------------------------
+
+def _venv_bin_and_python(venv_dir):
+    if os.name == "nt":
+        bdir = os.path.join(venv_dir, "Scripts")
+        py = os.path.join(bdir, "python.exe")
+    else:
+        bdir = os.path.join(venv_dir, "bin")
+        py = os.path.join(bdir, "python")
+        if not os.path.isfile(py):
+            py3 = os.path.join(bdir, "python3")
+            if os.path.isfile(py3):
+                py = py3
+    return bdir, py
+
+
+def _is_venv_dir(path):
+    if not path or not os.path.isdir(path):
+        return False
+    bdir, py = _venv_bin_and_python(path)
+    return os.path.isfile(py) or os.path.isfile(os.path.join(path, "pyvenv.cfg"))
+
+
+def _find_venv_dir(start_dir=None):
+    base = os.path.abspath(start_dir) if start_dir else os.getcwd()
+    if _is_venv_dir(base):
+        return base
+    cur = base
+    for _ in range(6):
+        for name in (".venv", "venv"):
+            cand = os.path.join(cur, name)
+            if _is_venv_dir(cand):
+                return cand
+        if os.path.exists(os.path.join(cur, ".git")):
+            break
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _venv_site_packages_and_minor(venv_dir):
+    minor = None
+    cfg = os.path.join(venv_dir, "pyvenv.cfg")
+    if os.path.isfile(cfg):
+        try:
+            with open(cfg, "r", encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    if line.lower().startswith("version"):
+                        m = re.search(r"(\d+)\.(\d+)", line)
+                        if m:
+                            minor = (int(m.group(1)), int(m.group(2)))
+                            break
+        except OSError:
+            pass
+    sites = []
+    if os.name == "nt":
+        sp = os.path.join(venv_dir, "Lib", "site-packages")
+        if os.path.isdir(sp):
+            sites.append(sp)
+    else:
+        lib_dir = os.path.join(venv_dir, "lib")
+        if os.path.isdir(lib_dir):
+            for name in sorted(os.listdir(lib_dir)):
+                sp = os.path.join(lib_dir, name, "site-packages")
+                if os.path.isdir(sp):
+                    sites.append(sp)
+                    if minor is None:
+                        m = re.match(r"python(\d+)\.(\d+)", name)
+                        if m:
+                            minor = (int(m.group(1)), int(m.group(2)))
+    return sites, minor
+
+
+def use_venv(path=None, force_sys_path=False):
+    """Activate a project's .venv for subprocesses (PATH/VIRTUAL_ENV) and compatible in-process imports.
+
+    Returns a dict with venv path, python executable, site_packages, in_process flag, and any version warning.
+    """
+    vdir = _find_venv_dir(path)
+    if not vdir:
+        raise FileNotFoundError(
+            "No virtual environment (.venv/venv) found from %s." % (os.path.abspath(path) if path else os.getcwd())
+        )
+    bdir, py = _venv_bin_and_python(vdir)
+    if os.path.isdir(bdir):
+        cur_path = os.environ.get("PATH", "")
+        parts = cur_path.split(os.pathsep) if cur_path else []
+        norm_b = os.path.normcase(os.path.abspath(bdir))
+        if not any(os.path.normcase(os.path.abspath(p)) == norm_b for p in parts if p):
+            os.environ["PATH"] = bdir + (os.pathsep + cur_path if cur_path else "")
+    os.environ["VIRTUAL_ENV"] = vdir
+
+    sites, minor = _venv_site_packages_and_minor(vdir)
+    worker_minor = (sys.version_info.major, sys.version_info.minor)
+    in_process = False
+    warning = None
+    if sites:
+        if minor is None or minor == worker_minor or force_sys_path:
+            for sp in reversed(sites):
+                if sp not in sys.path:
+                    sys.path.insert(0, sp)
+            in_process = True
+        else:
+            warning = (
+                "Python minor mismatch (worker %d.%d vs venv %d.%d): PATH/VIRTUAL_ENV activated, "
+                "but site-packages was skipped to avoid C-extension ABI errors. "
+                "Use venv_exec(...) or run_checks(...) to run code inside this .venv."
+                % (worker_minor[0], worker_minor[1], minor[0], minor[1])
+            )
+    return {
+        "venv": vdir,
+        "python": py if os.path.isfile(py) else None,
+        "bin": bdir,
+        "site_packages": sites,
+        "in_process": in_process,
+        "warning": warning,
+    }
+
+
+def venv_exec(code, venv=None, cwd=None, timeout=60, max_chars=7500):
+    """Execute Python code directly inside a project's .venv interpreter (safe for C-extensions & any Python version)."""
+    vdir = _find_venv_dir(venv or cwd)
+    if not vdir:
+        raise FileNotFoundError(
+            "No virtual environment (.venv/venv) found from %s." % (os.path.abspath(venv or cwd or os.getcwd()))
+        )
+    bdir, py = _venv_bin_and_python(vdir)
+    if not os.path.isfile(py):
+        raise FileNotFoundError("Python binary not found in venv: %s" % py)
+    work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
+    eff_to = max(1.0, min(float(timeout or 60), 150.0))
+    env = os.environ.copy()
+    env["VIRTUAL_ENV"] = vdir
+    env["PATH"] = bdir + os.pathsep + env.get("PATH", "")
+    env.setdefault("PYTHONUTF8", "1")
+    env.setdefault("NO_COLOR", "1")
+    popen_kw = {}
+    if os.name != "nt":
+        popen_kw["start_new_session"] = True
+    t0 = time.perf_counter()
+    proc = None
+    try:
+        proc = subprocess.Popen(
+            [py, "-u", "-c", str(code)],
+            cwd=work_dir,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            env=env,
+            **popen_kw,
+        )
+        out, err = proc.communicate(timeout=eff_to)
+        elapsed = time.perf_counter() - t0
+        combined = strip_ansi((out or "") + ("\n" + err if err else "")).strip()
+        if len(combined) > max_chars:
+            combined = head_tail_fold(combined, max_chars, label="venv_exec folded")
+        ok = proc.returncode == 0
+        body = combined or ("(exit %d)" % proc.returncode)
+        return CheckResult(body, ok=ok, passed=(1 if ok else 0), failed=(0 if ok else 1), results=[{
+            "name": "venv_exec",
+            "venv": vdir,
+            "ok": ok,
+            "exit_code": proc.returncode,
+            "elapsed": elapsed,
+            "output": combined,
+        }])
+    except subprocess.TimeoutExpired:
+        _kill_proc_tree(proc)
+        elapsed = time.perf_counter() - t0
+        msg = "[TIMEOUT after %.1fs — venv process tree killed]" % eff_to
+        return CheckResult(msg, ok=False, passed=0, failed=1, results=[{
+            "name": "venv_exec",
+            "venv": vdir,
+            "ok": False,
+            "exit_code": 124,
+            "elapsed": elapsed,
+            "output": msg,
+        }])
+
+
 # ---------------------------------------------------------------------------
 # Concurrent Build / Lint / Test Runner (`run_checks`)
 # ---------------------------------------------------------------------------
 
-def _maybe_unwrap_direct_cmd(cmd_str):
+def _maybe_unwrap_direct_cmd(cmd_str, env_path=None):
     """On Windows, unwrap trivial `powershell -Command "..."` or direct allowlisted binaries
     to avoid PowerShell/cmd cold-start latency when no shell operators are present.
     """
@@ -2173,7 +2564,7 @@ def _maybe_unwrap_direct_cmd(cmd_str):
     base = os.path.splitext(os.path.basename(argv[0]))[0].lower()
     if base not in _DIRECT_SAFE_BINARIES:
         return None
-    resolved = shutil.which(argv[0])
+    resolved = shutil.which(argv[0], path=env_path)
     if not resolved:
         return None
     return [resolved] + argv[1:]
@@ -2198,7 +2589,7 @@ def _kill_proc_tree(proc):
             pass
 
 
-def _run_one_check(spec, default_cwd, default_timeout, deadline):
+def _run_one_check(spec, default_cwd, default_timeout, deadline, use_venv=True):
     if isinstance(spec, str):
         cmd_str = spec
         name = spec[:60]
@@ -2220,10 +2611,18 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline):
     eff_timeout = max(1.0, min(per_to, remaining, 150.0))
 
     t0 = time.perf_counter()
-    direct_argv = _maybe_unwrap_direct_cmd(cmd_str)
     env = os.environ.copy()
     env.setdefault("NO_COLOR", "1")
     env.setdefault("PYTHONUTF8", "1")
+    if use_venv:
+        v_hint = use_venv if isinstance(use_venv, str) else work_dir
+        vdir = _find_venv_dir(v_hint)
+        if vdir:
+            bdir, _ = _venv_bin_and_python(vdir)
+            if os.path.isdir(bdir):
+                env["VIRTUAL_ENV"] = vdir
+                env["PATH"] = bdir + os.pathsep + env.get("PATH", "")
+    direct_argv = _maybe_unwrap_direct_cmd(cmd_str, env_path=env.get("PATH"))
     popen_kw = {}
     if os.name != "nt":
         popen_kw["start_new_session"] = True
@@ -2283,9 +2682,9 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline):
         }
 
 
-def run_checks(commands, cwd=None, concurrency=4, timeout=60, total_timeout=150, compact=True, max_chars=7500):
-    """Run up to 12 independent build/lint/test commands concurrently with ANSI stripping
-    and head-tail folded error-focused output.
+def run_checks(commands, cwd=None, concurrency=4, timeout=60, total_timeout=150, compact=True, max_chars=7500, use_venv=True):
+    """Run up to 12 independent build/lint/test commands concurrently with ANSI stripping,
+    automatic nearest-.venv PATH activation, and head-tail folded error-focused output.
     """
     if isinstance(commands, str):
         commands = [commands]
@@ -2299,7 +2698,7 @@ def run_checks(commands, cwd=None, concurrency=4, timeout=60, total_timeout=150,
 
     outcomes = [None] * len(items)
     with concurrent.futures.ThreadPoolExecutor(max_workers=workers) as pool:
-        futs = {pool.submit(_run_one_check, spec, default_cwd, per_to, deadline): i for i, spec in enumerate(items)}
+        futs = {pool.submit(_run_one_check, spec, default_cwd, per_to, deadline, use_venv): i for i, spec in enumerate(items)}
         for fut in concurrent.futures.as_completed(futs):
             outcomes[futs[fut]] = fut.result()
 
@@ -2334,12 +2733,15 @@ def get_helpers():
         "grep_out": grep_out,
         "fuzzy_files": fuzzy_files,
         "git": git,
+        "git_diff_summary": git_diff_summary,
         "batch_search": batch_search,
         "outline": outline,
         "read_slices": read_slices,
         "apply_edits": apply_edits,
         "undo_edits": undo_edits,
         "run_checks": run_checks,
+        "use_venv": use_venv,
+        "venv_exec": venv_exec,
         "read_json": read_json,
         "tree": tree,
         "state": state,

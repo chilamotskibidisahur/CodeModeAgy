@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v3.1.2 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v3.2.0 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "3.1.2", init
+    assert init["result"]["serverInfo"]["version"] == "3.2.0", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -98,7 +98,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('3.1.2' in h[2] for h in hits), hits\n"
+                    "assert any('3.2.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -908,14 +908,175 @@ def main():
         assert p6.returncode == 2, (p6.returncode, p6.stderr)
         print("installer lazy/eager + doctor checks: OK")
 
+        # 24. v3.2.0: .venv awareness (use_venv, venv_exec, run_checks auto-.venv)
+        vproj = os.path.join(tmpdir, "vproj")
+        os.makedirs(vproj, exist_ok=True)
+        vdir = os.path.join(vproj, ".venv")
+        vp = subprocess.run([sys.executable, "-m", "venv", "--without-pip", vdir], capture_output=True, text=True, timeout=30)
+        assert vp.returncode == 0, (vp.stdout, vp.stderr)
+        if os.name == "nt":
+            sp_dir = os.path.join(vdir, "Lib", "site-packages")
+        else:
+            lib_sub = [d for d in os.listdir(os.path.join(vdir, "lib")) if d.startswith("python")][0]
+            sp_dir = os.path.join(vdir, "lib", lib_sub, "site-packages")
+        os.makedirs(sp_dir, exist_ok=True)
+        with open(os.path.join(sp_dir, "vproj_only_mod.py"), "w", encoding="utf-8") as fh:
+            fh.write("MAGIC_TOKEN = 'FROM_PROJECT_VENV_320'\n")
+        r_venv = rpc(
+            30,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v32venv",
+                    "cwd": vproj,
+                    "code": (
+                        "vr = venv_exec('import vproj_only_mod; print(vproj_only_mod.MAGIC_TOKEN)')\n"
+                        "assert vr.ok and 'FROM_PROJECT_VENV_320' in vr, vr\n"
+                        "rc = run_checks([\"python -c \\\"import vproj_only_mod; print(vproj_only_mod.MAGIC_TOKEN)\\\"\"], compact=False)\n"
+                        "assert rc.ok and 'FROM_PROJECT_VENV_320' in rc, rc\n"
+                        "info = use_venv()\n"
+                        "import vproj_only_mod\n"
+                        "assert info['in_process'] is True and vproj_only_mod.MAGIC_TOKEN == 'FROM_PROJECT_VENV_320', info\n"
+                        "print('VENV_320_OK')"
+                    ),
+                },
+            },
+        )
+        assert r_venv["result"]["isError"] is False and "VENV_320_OK" in r_venv["result"]["content"][0]["text"], r_venv
+        rpc(31, "tools/call", {"name": "py_reset", "arguments": {"session": "v32venv"}})
+        print("venv helpers + run_checks auto-.venv: OK")
+
+        # 25. v3.2.0: git_diff_summary fair quota (giant lockfile cannot starve middle code files)
+        drepo = os.path.join(tmpdir, "diffrepo")
+        os.makedirs(drepo, exist_ok=True)
+        for gcmd in (
+            ["git", "init"],
+            ["git", "config", "user.name", "Test"],
+            ["git", "config", "user.email", "test@example.com"],
+        ):
+            subprocess.run(gcmd, cwd=drepo, capture_output=True, check=True)
+        open(os.path.join(drepo, "alpha.py"), "w", encoding="utf-8").write("def alpha():\n    return 1\n")
+        open(os.path.join(drepo, "CombatAnimationService.luau"), "w", encoding="utf-8").write("local function play()\n    return 'old'\nend\n")
+        open(os.path.join(drepo, "package-lock.json"), "w", encoding="utf-8").write('{"lock": 1}\n')
+        open(os.path.join(drepo, "zeta.py"), "w", encoding="utf-8").write("def zeta():\n    return 9\n")
+        subprocess.run(["git", "add", "."], cwd=drepo, capture_output=True, check=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=drepo, capture_output=True, check=True)
+        open(os.path.join(drepo, "alpha.py"), "w", encoding="utf-8").write("def alpha():\n    return 111\n")
+        open(os.path.join(drepo, "CombatAnimationService.luau"), "w", encoding="utf-8").write("local function play()\n    return 'NEW_COMBAT_ANIM_320'\nend\n")
+        open(os.path.join(drepo, "package-lock.json"), "w", encoding="utf-8").write("\n".join('"pkg_%04d": "1.0.0",' % i for i in range(600)) + "\n")
+        open(os.path.join(drepo, "zeta.py"), "w", encoding="utf-8").write("def zeta():\n    return 999\n")
+        r_diff = rpc(
+            32,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "cwd": drepo,
+                    "code": (
+                        "ds = git_diff_summary(max_bytes=5000)\n"
+                        "assert 'alpha.py' in ds and 'CombatAnimationService.luau' in ds and 'zeta.py' in ds, ds\n"
+                        "assert 'NEW_COMBAT_ANIM_320' in ds, ds\n"
+                        "assert '[deprioritized 1 bulky/lockfile(s)]' in ds and 'package-lock.json' in ds, ds\n"
+                        "assert len(ds.encode('utf-8')) <= 5000, len(ds.encode('utf-8'))\n"
+                        "print('DIFF_SUMMARY_320_OK')"
+                    ),
+                },
+            },
+        )
+        assert r_diff["result"]["isError"] is False and "DIFF_SUMMARY_320_OK" in r_diff["result"]["content"][0]["text"], r_diff
+        print("git_diff_summary fair quota: OK")
+
+        # 26. v3.2.0: py_exec(..., reset=True) single-call reset + execution
+        r_s1 = rpc(33, "tools/call", {"name": "py_exec", "arguments": {"session": "rst1", "code": "stale_flag = 12345\nprint(stale_flag)"}})
+        assert "12345" in r_s1["result"]["content"][0]["text"], r_s1
+        r_s2 = rpc(
+            34,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "rst1",
+                    "reset": True,
+                    "code": "assert 'stale_flag' not in globals()\nprint('SINGLE_CALL_RESET_OK')",
+                },
+            },
+        )
+        assert r_s2["result"]["isError"] is False and "SINGLE_CALL_RESET_OK" in r_s2["result"]["content"][0]["text"], r_s2
+        rpc(35, "tools/call", {"name": "py_reset", "arguments": {"session": "rst1"}})
+        print("py_exec single-call reset: OK")
+
+        # 27. v3.2.0: apply_edits rich abort diagnostics (duplicate context + best_effort tip)
+        r_diag = rpc(
+            36,
+            "tools/call",
+            {
+                "name": "py_exec",
+                "arguments": {
+                    "session": "v3test",
+                    "cwd": tmpdir,
+                    "code": (
+                        "open('ok_one.py', 'w').write('a = 1\\n')\n"
+                        "open('dup_two.py', 'w').write('def f1():\\n    return 0\\n\\ndef f2():\\n    return 0\\n')\n"
+                        "res = apply_edits([\n"
+                        "    {'path': 'ok_one.py', 'old': 'a = 1', 'new': 'a = 2'},\n"
+                        "    {'path': 'dup_two.py', 'old': '    return 0', 'new': '    return 1'},\n"
+                        "])\n"
+                        "assert not res.ok\n"
+                        "assert 'L2 [' in res and 'L5 [' in res and 'def f1' in res and 'def f2' in res, res\n"
+                        "assert 'best_effort=True' in res, res\n"
+                        "assert open('ok_one.py').read() == 'a = 1\\n'\n"
+                        "print('RICH_ABORT_DIAG_OK')"
+                    ),
+                },
+            },
+        )
+        assert r_diag["result"]["isError"] is False and "RICH_ABORT_DIAG_OK" in r_diag["result"]["content"][0]["text"], r_diag
+        print("apply_edits rich abort diagnostics: OK")
+
+        # 28. v3.2.0: --auto heavy-host resolution & SessionStart read-only eager-risk warning
+        heavy_home = os.path.join(tmpdir, "heavy_home")
+        heavy_cfg_dir = os.path.join(heavy_home, ".gemini", "config")
+        os.makedirs(heavy_cfg_dir, exist_ok=True)
+        heavy_mcp = os.path.join(heavy_cfg_dir, "mcp_config.json")
+        heavy_servers = {"srv_%d" % i: {"command": "echo", "args": [str(i)]} for i in range(8)}
+        open(heavy_mcp, "w", encoding="utf-8").write(json.dumps({"mcpServers": heavy_servers}, indent=2))
+        h_env = os.environ.copy()
+        h_env["HOME"] = heavy_home
+        h_env["USERPROFILE"] = heavy_home
+        h_env.pop("CODEMODE_TOOL_LOADING", None)
+        # Default --write (auto) on 8-server host chooses lazy automatically
+        ph1 = subprocess.run([sys.executable, "-u", inst_script, "--write"], env=h_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert ph1.returncode == 0, (ph1.stdout, ph1.stderr)
+        hc1 = json.loads(open(heavy_mcp, "r", encoding="utf-8").read())
+        assert "tools" not in hc1["mcpServers"]["code-mode"], hc1
+        # Explicit --eager on heavy host triggers read-only SessionStart [code-mode eager-risk] without mutating mcp_config.json
+        ph2 = subprocess.run([sys.executable, "-u", inst_script, "--write", "--eager"], env=h_env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=20)
+        assert ph2.returncode == 0, (ph2.stdout, ph2.stderr)
+        before_raw = open(heavy_mcp, "r", encoding="utf-8").read()
+        hook_p = subprocess.run(
+            [sys.executable, "-u", os.path.join(BASE, "session_start.py")],
+            input=json.dumps({"workspaceDir": BASE}),
+            env=h_env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        assert hook_p.returncode == 0 and "[code-mode eager-risk]" in hook_p.stdout, (hook_p.stdout, hook_p.stderr)
+        assert open(heavy_mcp, "r", encoding="utf-8").read() == before_raw
+        print("auto mode + read-only SessionStart eager-risk: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(25, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
+        rpc(37, "tools/call", {"name": "py_reset", "arguments": {"session": "v3test"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V3.1.2 CHECKS PASSED")
+    print("ALL V3.2.0 CHECKS PASSED")
 
 
 if __name__ == "__main__":
