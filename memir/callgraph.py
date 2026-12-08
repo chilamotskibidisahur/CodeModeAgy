@@ -240,17 +240,18 @@ def resolve_slice_target(
 
 
 def read_slice_text(root: str, target: str, by_id: Dict[str, IRSymbol], max_lines: int = 120) -> str:
-    """Read exact line range or canonical symbol body safely within workspace root."""
+    """Read exact line range or canonical symbol body safely within workspace root (symlink & .git safe)."""
+    from .cache import ensure_within_root
+
     rel, start, end, err = resolve_slice_target(root, target, by_id, max_lines=max_lines)
     if err or not rel:
         return "[error] %s" % (err or "unresolved target")
     root_abs = os.path.abspath(root)
-    full = os.path.abspath(rel if os.path.isabs(rel) else os.path.join(root_abs, rel))
     try:
-        if os.path.commonpath([root_abs, full]) != root_abs:
-            return "[error] Blocked read outside workspace root: %s" % rel
-    except ValueError:
-        return "[error] Blocked read outside workspace root: %s" % rel
+        full = ensure_within_root(root_abs, rel, block_git=True)
+    except ValueError as exc:
+        msg = str(exc).replace("Blocked path", "Blocked read")
+        return "[error] %s" % msg
     if not os.path.isfile(full):
         return "[missing file] %s" % rel
     try:
@@ -306,6 +307,7 @@ def find_caller_sites(
     max_sites: int = 40,
 ) -> str:
     """Find exact call-site file paths, line numbers, enclosing symbols, and snippets for target."""
+    from .cache import ensure_within_root
     from .syntax import ascii_sanitize, slice_utf8_bytes
 
     t = (target or "").strip()
@@ -335,7 +337,10 @@ def find_caller_sites(
     total_sites = 0
 
     for f in files:
-        full = os.path.join(root_abs, f.rel_path)
+        try:
+            full = ensure_within_root(root_abs, f.rel_path, block_git=True)
+        except ValueError:
+            continue
         try:
             with open(full, "r", encoding="utf-8", errors="replace") as fh:
                 content = fh.read()
@@ -379,7 +384,8 @@ def find_caller_sites(
         lc = f_obj.line_count if f_obj else 0
         out.append("def %s (%s L%d-%d of %dL) (%s)" % (d.sym_id, d.rel_path, d.start_line, d.end_line, lc, d.args))
     out.append(
-        "callers %s (%d files [%d prod], %d sites):" % (bare_name, len(ordered_files), prod_files, total_sites)
+        "callers %s (%d files [%d prod], %d sites) [static heuristic; verify dynamic dispatch/aliases via tests]:"
+        % (bare_name, len(ordered_files), prod_files, total_sites)
     )
     shown = 0
     for rp, slist in ordered_files:

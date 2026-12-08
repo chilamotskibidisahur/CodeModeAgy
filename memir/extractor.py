@@ -85,9 +85,12 @@ def discover_files(root: str) -> Tuple[List[str], int]:
 
     if os.path.exists(os.path.join(root_abs, ".git")):
         try:
+            git_env = os.environ.copy()
+            git_env["GIT_OPTIONAL_LOCKS"] = "0"
             proc = subprocess.run(
                 ["git", "-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard", "-z"],
                 cwd=root_abs,
+                env=git_env,
                 stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=8,
@@ -113,6 +116,10 @@ def discover_files(root: str) -> Tuple[List[str], int]:
                 rel = os.path.relpath(full, root_abs).replace("\\", "/")
                 rel_candidates.append(rel)
 
+    from .cache import _has_git_component
+
+    root_real_norm = os.path.normcase(os.path.realpath(root_abs))
+    dir_ok_cache: Dict[str, bool] = {}
     code_files: List[str] = []
     extra_docs = 0
 
@@ -121,6 +128,29 @@ def discover_files(root: str) -> Tuple[List[str], int]:
         if base in LOCKFILE_NAMES or base.endswith(".min.js") or base.endswith(".min.css") or base.endswith(".meta.json"):
             continue
         full = os.path.join(root_abs, rel)
+        parent = os.path.dirname(full)
+        p_ok = dir_ok_cache.get(parent)
+        if p_ok is None:
+            try:
+                p_real = os.path.realpath(parent)
+                p_real_norm = os.path.normcase(p_real)
+                p_ok = (
+                    os.path.commonpath([root_real_norm, p_real_norm]) == root_real_norm
+                    and not _has_git_component(p_real)
+                )
+            except ValueError:
+                p_ok = False
+            dir_ok_cache[parent] = p_ok
+        if not p_ok:
+            continue
+        if os.path.islink(full):
+            try:
+                real_f = os.path.realpath(full)
+                real_f_norm = os.path.normcase(real_f)
+                if os.path.commonpath([root_real_norm, real_f_norm]) != root_real_norm or _has_git_component(real_f):
+                    continue
+            except ValueError:
+                continue
         try:
             st = os.stat(full)
         except OSError:

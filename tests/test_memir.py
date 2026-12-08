@@ -467,9 +467,10 @@ end
         # File headers include exact total line count (e.g. "L)")
         self.assertRegex(ir, r"F src/core/engine\.py \(\d+ sym, \d+L\)")
 
-        # Exact caller sites with file:line and enclosing symbol
+        # Exact caller sites with file:line, enclosing symbol, and static-heuristic disclosure
         cal = memir.find_callers(str(self.repo), "save_record")
-        self.assertIn("callers save_record (1 files [1 prod], 2 sites):", cal)
+        self.assertIn("callers save_record (1 files [1 prod], 2 sites)", cal)
+        self.assertIn("[static heuristic;", cal)
         self.assertIn("src/core/engine.py:", cal)
         self.assertIn("[engine:OrderEngine.create_order]", cal)
 
@@ -496,6 +497,248 @@ end
             self.assertIn("def parse_request_id", rs["content"][0]["text"])
         finally:
             mp.close()
+
+
+    def test_09_security_hardening_symlink_git_and_translator_injection(self):
+        import ast
+        from unittest import mock
+
+        self._seed_polyglot_repo()
+        outside_tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(outside_tmp.cleanup)
+        outside_dir = Path(outside_tmp.name) / "outside_secret"
+        outside_dir.mkdir()
+        outside_file = outside_dir / "secret.txt"
+        outside_file.write_text("TOP_SECRET_DATA\n", encoding="utf-8")
+
+        # 1. Block .git writes/reads & NUL bytes in ensure_within_root / atomic_write_text / compile_ir
+        with self.assertRaises(ValueError):
+            memir.ensure_within_root(str(self.repo), ".git/hooks/pre-commit")
+        with self.assertRaises(ValueError):
+            memir.atomic_write_text(str(self.repo), ".git/config", "[core]\n")
+        with self.assertRaises(ValueError):
+            memir.compile_ir("T Foo(id str pk)", target_dir=".git/hooks", workspace_root=str(self.repo), dry_run=False)
+        with self.assertRaises(ValueError):
+            memir.ensure_within_root(str(self.repo), "src/bad\x00name.py")
+        if os.name == "nt":
+            with self.assertRaises(ValueError):
+                memir.ensure_within_root(str(self.repo), "src/file.txt:hidden_ads")
+
+        # 2. Block symlink escapes (deterministic realpath simulation + real symlink/junction when OS allows)
+        linked_out_dir = self.repo / "linked_out"
+        linked_out_dir.mkdir()
+        real_realpath = os.path.realpath
+
+        def fake_escaped_realpath(p):
+            if "linked_out" in str(p):
+                return str(outside_dir / "escaped.py")
+            return real_realpath(p)
+
+        with mock.patch("os.path.realpath", side_effect=fake_escaped_realpath):
+            with self.assertRaises(ValueError):
+                memir.ensure_within_root(str(self.repo), "linked_out/sub/file.py")
+            with self.assertRaises(ValueError):
+                memir.atomic_write_text(str(self.repo), "linked_out/pwn.py", "x = 1\n")
+            sl_err = memir.slice_target(str(self.repo), "linked_out/secret.txt:1-5")
+            self.assertIn("Blocked read outside workspace root", sl_err)
+
+        # Also test a real OS symlink or Windows directory junction when supported
+        outside_py = outside_dir / "leaked.py"
+        outside_py.write_text("def secret_fn():\n    return 'SECRET'\n", encoding="utf-8")
+        link_dir = self.repo / "real_escape_link"
+        created_link = False
+        try:
+            os.symlink(str(outside_dir), str(link_dir), target_is_directory=True)
+            created_link = True
+        except OSError:
+            if os.name == "nt":
+                jr = subprocess.run(
+                    ["cmd", "/c", "mklink", "/J", str(link_dir), str(outside_dir)],
+                    capture_output=True, text=True,
+                )
+                created_link = jr.returncode == 0
+        if created_link:
+            try:
+                with self.assertRaises(ValueError):
+                    memir.ensure_within_root(str(self.repo), "real_escape_link/new_file.py")
+                with self.assertRaises(ValueError):
+                    memir.atomic_write_text(str(self.repo), "real_escape_link/pwn.txt", "nope")
+                sl_real = memir.slice_target(str(self.repo), "real_escape_link/secret.txt:1-2")
+                self.assertIn("Blocked read outside workspace root", sl_real)
+                self.assertNotIn("TOP_SECRET_DATA", sl_real)
+                # Extractor discover_files must ALSO skip symlink/junction-escaped directories!
+                discovered, _ = memir.discover_files(str(self.repo))
+                self.assertFalse(any("real_escape_link" in rel for rel in discovered), discovered)
+            finally:
+                # Remove junction/symlink cleanly before TemporaryDirectory cleanup on Windows
+                if os.name == "nt" and not os.path.islink(link_dir):
+                    subprocess.run(["cmd", "/c", "rmdir", str(link_dir)], capture_output=True)
+                else:
+                    link_dir.unlink(missing_ok=True)
+
+        # 3. Translator injection defenses (Python AST validity, JS JSON escaping, SQL sanitization, YAML injection)
+        evil_ir = "\n".join([
+            '@proj bad_proj: evil',
+            'T User(id str pk, class str, bad;DROP_TABLE str)',
+            'route GET /items";console.log("pwn");// > list_items | evil quote route',
+            'route EVIL_METHOD /admin > admin_panel | bogus method',
+            'env GOOD_TOKEN req | valid env',
+            'env BAD_ENV:1\tfoo req | invalid env',
+        ])
+        out_py = self.repo / "sec_py"
+        res_py = memir.compile_ir(evil_ir, target_dir=str(out_py), workspace_root=str(self.repo), adapter_name="data_api", dry_run=False, options={"lang": "python"})
+        self.assertTrue(res_py.to_dict()["ok"])
+        models_src = (out_py / "models_generated.py").read_text(encoding="utf-8")
+        routes_src = (out_py / "router_generated.py").read_text(encoding="utf-8")
+        sql_src = (out_py / "schema_generated.sql").read_text(encoding="utf-8")
+        ast.parse(models_src)  # must be valid Python AST despite 'class' keyword & ';' payload
+        ast.parse(routes_src)
+        self.assertIn("class_: str", models_src)
+        self.assertNotIn("DROP TABLE", sql_src)
+        self.assertNotIn("EVIL_METHOD", routes_src)
+
+        out_js = self.repo / "sec_js"
+        res_js = memir.compile_ir(evil_ir, target_dir=str(out_js), workspace_root=str(self.repo), adapter_name="data_api", dry_run=False, options={"lang": "node"})
+        self.assertTrue(res_js.to_dict()["ok"])
+        js_src = (out_js / "router_generated.mjs").read_text(encoding="utf-8")
+        self.assertIn(r'\"', js_src)  # properly JSON-escaped quotes
+
+        # Scene/CI YAML injection defense (direct IRDocument with newline in project_name & malicious env)
+        from memir.syntax import IRDocument, IREnv
+
+        evil_doc = IRDocument(
+            project_name="app\n  pwn:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo PWN",
+            stack=["python"],
+            profile="devops",
+            envs=[IREnv(name="GOOD_KEY", required=True), IREnv(name="EVIL: ${{ secrets.X }}\n  run: pwn", required=True)],
+        )
+        out_ci = self.repo / "sec_ci"
+        res_ci = memir.compile_ir(evil_doc, target_dir=str(out_ci), workspace_root=str(self.repo), adapter_name="scene_ci", dry_run=False, options={"mode": "ci"})
+        self.assertTrue(res_ci.to_dict()["ok"])
+        ci_yml = (out_ci / "ci_generated.yml").read_text(encoding="utf-8")
+        self.assertIn("GOOD_KEY: ${{ secrets.GOOD_KEY }}", ci_yml)
+        self.assertNotIn("EVIL:", ci_yml)
+        self.assertNotIn("runs-on: ubuntu-latest\n    steps:\n      - run: echo PWN", ci_yml)
+        self.assertTrue(ci_yml.splitlines()[0].startswith('name: "MemIR CI ('))
+
+        # 4. Standalone memir/server.py --workspace-root pinning, payload cap, dry_run=null & protocolVersion echo
+        mp = _McpProc(ROOT / "memir" / "server.py", extra_args=["--workspace-root", str(self.repo)])
+        try:
+            init = mp.rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sec"}})
+            self.assertEqual(init["result"]["protocolVersion"], "2025-06-18")
+            # Valid cwd inside --workspace-root works (even if parent has symlinks)
+            ok_map = mp.rpc("tools/call", {"name": "ir_read", "arguments": {"op": "map", "cwd": str(self.repo)}})["result"]
+            self.assertFalse(ok_map["isError"])
+            blocked_cwd = mp.rpc("tools/call", {"name": "ir_read", "arguments": {"op": "map", "cwd": str(outside_dir)}})["result"]
+            self.assertTrue(blocked_cwd["isError"])
+            self.assertIn("Blocked cwd outside --workspace-root", blocked_cwd["content"][0]["text"])
+            big_payload = mp.rpc("tools/call", {"name": "ir_write", "arguments": {"op": "memory", "cwd": str(self.repo), "payload": "+ !RULE " + ("A" * 300000)}})["result"]
+            self.assertTrue(big_payload["isError"])
+            self.assertIn("safety limit", big_payload["content"][0]["text"])
+            # dry_run: null MUST keep dry_run=True (zero files written!)
+            null_dir = self.repo / "null_dry_run_dir"
+            r_null = mp.rpc("tools/call", {"name": "ir_write", "arguments": {
+                "op": "compile", "cwd": str(self.repo), "adapter": "data_api",
+                "target_dir": str(null_dir), "payload": "T Item(id str pk)", "dry_run": None,
+            }})["result"]
+            self.assertFalse(r_null["isError"])
+            self.assertTrue(json.loads(r_null["content"][0]["text"])["dry_run"])
+            self.assertFalse(null_dir.exists())
+        finally:
+            mp.close()
+
+        # 5. Audit pass-2 regressions: .git cwd block, Windows trailing-dot .git., v1.1.0 scene upgrade,
+        # marker injection guard, drive-prefixed rel_path, non-UTF8 conflict, fail-fast --workspace-root, JS proto guard
+        git_hooks = self.repo / ".git" / "hooks"
+        git_hooks.mkdir(parents=True)
+        (git_hooks / "pre.py").write_text("def hook_fn():\n    return 1\n", encoding="utf-8")
+        with self.assertRaises(ValueError):
+            memir.atomic_write_text(str(git_hooks), "evil.py", "x = 1\n")
+        mp_free = _McpProc(ROOT / "memir" / "server.py")
+        try:
+            r_git_cwd = mp_free.rpc("tools/call", {"name": "ir_write", "arguments": {"op": "memory", "cwd": str(git_hooks), "payload": "+ !RULE R1 nope"}})["result"]
+            self.assertTrue(r_git_cwd["isError"])
+            self.assertIn(".git", r_git_cwd["content"][0]["text"])
+        finally:
+            mp_free.close()
+
+        if os.name == "nt":
+            with self.assertRaises(ValueError):
+                memir.ensure_within_root(str(self.repo), ".git./hooks/pre-commit")
+            with self.assertRaises(ValueError):
+                memir.ensure_within_root(str(self.repo), ".git /config")
+
+        # Symlink/junction inside src/ pointing to .git/ must be skipped by discover_files
+        git_link = self.repo / "src" / "git_leak_link"
+        git_linked = False
+        try:
+            os.symlink(str(git_hooks), str(git_link), target_is_directory=True)
+            git_linked = True
+        except OSError:
+            if os.name == "nt":
+                jr = subprocess.run(["cmd", "/c", "mklink", "/J", str(git_link), str(git_hooks)], capture_output=True, text=True)
+                git_linked = jr.returncode == 0
+        if git_linked:
+            try:
+                disc_git, _ = memir.discover_files(str(self.repo))
+                self.assertFalse(any("git_leak_link" in rel for rel in disc_git), disc_git)
+            finally:
+                if os.name == "nt" and not os.path.islink(git_link):
+                    subprocess.run(["cmd", "/c", "rmdir", str(git_link)], capture_output=True)
+                else:
+                    git_link.unlink(missing_ok=True)
+
+        # Dangling junction (target deleted after mklink /J) must still be caught by lexists/realpath
+        if os.name == "nt":
+            dangling_tgt = Path(outside_tmp.name) / "ephemeral_outside"
+            dangling_tgt.mkdir()
+            dangling_link = self.repo / "dangling_junc"
+            jr_d = subprocess.run(["cmd", "/c", "mklink", "/J", str(dangling_link), str(dangling_tgt)], capture_output=True, text=True)
+            if jr_d.returncode == 0:
+                dangling_tgt.rmdir()
+                try:
+                    with self.assertRaises(ValueError):
+                        memir.ensure_within_root(str(self.repo), "dangling_junc/sub/file.py")
+                finally:
+                    subprocess.run(["cmd", "/c", "rmdir", str(dangling_link)], capture_output=True)
+
+        # v1.1.0 scene_manifest_generated.py upgrade (without top-level import json) executes cleanly!
+        v110_3d_dir = self.repo / "upgrade_3d"
+        v110_3d_dir.mkdir()
+        (v110_3d_dir / "scene_manifest_generated.py").write_text(
+            '"""Old v1.1.0 scene."""\n# @memir:begin scene\nSCENE_MANIFEST = {}\n# @memir:end scene\n# user hook\n',
+            encoding="utf-8",
+        )
+        res_up = memir.compile_ir("@proj arena | profile:3d\nT Unit(hp int)\n", target_dir=str(v110_3d_dir), workspace_root=str(self.repo), adapter_name="scene_ci", dry_run=False)
+        self.assertTrue(res_up.to_dict()["ok"])
+        ns = {}
+        exec((v110_3d_dir / "scene_manifest_generated.py").read_text(encoding="utf-8"), ns)
+        self.assertEqual(ns["SCENE_MANIFEST"]["profile"], "3d")
+
+        # Marker injection & rel_path escape & binary file conflict guards in translators SDK
+        from memir.translators import merge_marked_regions, plan_and_apply_file, wrap_region
+
+        with self.assertRaises(ValueError):
+            wrap_region("bad id!", "x = 1", comment_prefix="#")
+        with self.assertRaises(ValueError):
+            wrap_region("models", "x = 1\n# @memir:end models\nevil()", comment_prefix="#")
+        with self.assertRaises(ValueError):
+            merge_marked_regions("# @memir:begin m\nold\n# @memir:end m\n", {"m": "# @memir:end m\nevil()"}, comment_prefix="#")
+        with self.assertRaises(ValueError):
+            plan_and_apply_file(str(self.repo), str(v110_3d_dir), str(self.repo / "escape.py"), "x", {"a": "x"}, dry_run=True)
+
+        bin_dir = self.repo / "bin_conflict"
+        bin_dir.mkdir()
+        (bin_dir / "models_generated.py").write_bytes(b"\xff\xfe\x00\x01binary")
+        pf_bin = plan_and_apply_file(str(self.repo), str(bin_dir), "models_generated.py", "x", {"models": "x"}, dry_run=True)
+        self.assertEqual(pf_bin.action, "conflict")
+
+        # Generated JS router guards Object.prototype lookup
+        self.assertIn("hasOwnProperty.call(handlers", js_src)
+
+        # Fail-fast on empty --workspace-root flag
+        bad_flag = subprocess.run([sys.executable, "-u", str(ROOT / "memir" / "server.py"), "--workspace-root"], capture_output=True, text=True)
+        self.assertNotEqual(bad_flag.returncode, 0)
 
 
 if __name__ == "__main__":

@@ -6,10 +6,25 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from typing import Dict, List, Optional
 
 from ..syntax import IRDocument
 from . import CompileResult, TranslatorAdapter, plan_and_apply_file, wrap_region
+
+_SAFE_ENV_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,63}\Z")
+
+
+def _safe_env_var(raw: str) -> Optional[str]:
+    s = str(raw or "").strip()
+    if not _SAFE_ENV_RE.match(s):
+        return None
+    return s.upper()
+
+
+def _safe_project_label(raw: str) -> str:
+    s = re.sub(r"[\r\n\x00]+", " ", str(raw or "project")).strip()
+    return (s[:80] if s else "project")
 
 
 class SceneCiTranslator(TranslatorAdapter):
@@ -53,7 +68,7 @@ class SceneCiTranslator(TranslatorAdapter):
                 "entities": entities,
                 "rules": [m.body for m in ir_doc.memory if m.tag == "RULE"],
             }
-            py_body = "SCENE_MANIFEST = %s" % json.dumps(manifest_obj, indent=2, ensure_ascii=False)
+            py_body = "import json as _memir_json\nSCENE_MANIFEST = _memir_json.loads(%r)" % json.dumps(manifest_obj, ensure_ascii=False)
             py_tpl = (
                 '"""Generated 3D scene manifest by MemIR scene_ci adapter."""\n'
                 + wrap_region("scene", py_body, comment_prefix="#")
@@ -75,10 +90,15 @@ class SceneCiTranslator(TranslatorAdapter):
             steps.append("      - name: Run Node tests\n        run: node --test")
 
         env_block = ""
-        if ir_doc.envs:
+        safe_envs = []
+        for ev in ir_doc.envs[:10]:
+            cleaned_ev = _safe_env_var(ev.name)
+            if cleaned_ev and cleaned_ev not in safe_envs:
+                safe_envs.append(cleaned_ev)
+        if safe_envs:
             env_lines = ["    env:"]
-            for ev in ir_doc.envs[:10]:
-                env_lines.append("      %s: ${{ secrets.%s }}" % (ev.name, ev.name))
+            for ev_name in safe_envs:
+                env_lines.append("      %s: ${{ secrets.%s }}" % (ev_name, ev_name))
             env_block = "\n".join(env_lines) + "\n"
 
         ci_body = (
@@ -90,9 +110,9 @@ class SceneCiTranslator(TranslatorAdapter):
             + "\n".join(steps)
         )
         ci_tpl = (
-            "name: MemIR CI (%s)\n"
+            "name: %s\n"
             "on: [push, pull_request]\n\n"
-            % ir_doc.project_name
+            % json.dumps("MemIR CI (%s)" % _safe_project_label(ir_doc.project_name), ensure_ascii=True)
             + wrap_region("ci_jobs", ci_body, comment_prefix="#")
             + "\n\n# Custom release/deploy jobs below (preserved across recompiles):\n"
         )

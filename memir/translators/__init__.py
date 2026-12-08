@@ -47,7 +47,19 @@ class CompileResult:
         }
 
 
+_SAFE_BLOCK_ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\Z")
+
+
+def _validate_region_payload(block_id: str, body: str, comment_prefix: str) -> None:
+    if not isinstance(block_id, str) or not _SAFE_BLOCK_ID_RE.match(block_id):
+        raise ValueError("Invalid @memir block_id: %r" % (block_id,))
+    marker_re = re.compile(r"^[ \t]*%s[ \t]*@memir:(?:begin|end)\b" % re.escape(comment_prefix), re.M)
+    if marker_re.search(body or ""):
+        raise ValueError("Blocked @memir marker injection inside generated region %r." % (block_id,))
+
+
 def wrap_region(block_id: str, body: str, comment_prefix: str = "#") -> str:
+    _validate_region_payload(block_id, body, comment_prefix)
     begin = "%s @memir:begin %s" % (comment_prefix, block_id)
     end = "%s @memir:end %s" % (comment_prefix, block_id)
     inner = body.rstrip("\n")
@@ -66,6 +78,7 @@ def merge_marked_regions(
     updated = existing_text
     esc = re.escape(comment_prefix)
     for block_id, new_body in regions.items():
+        _validate_region_payload(block_id, new_body, comment_prefix)
         pat = re.compile(
             r"(^[ \t]*%s[ \t]*@memir:begin[ \t]+%s[ \t]*\r?\n)(.*?)(^[ \t]*%s[ \t]*@memir:end[ \t]+%s[ \t]*$)"
             % (esc, re.escape(block_id), esc, re.escape(block_id)),
@@ -88,10 +101,25 @@ def plan_and_apply_file(
     comment_prefix: str = "#",
     dry_run: bool = True,
 ) -> PlannedFile:
-    """Safely plan (and optionally write) a generated or marker-managed file inside workspace_root."""
+    """Safely plan (and optionally write) a generated or marker-managed file inside target_dir & workspace_root."""
+    if not isinstance(rel_path, str) or not rel_path.strip() or "\x00" in rel_path:
+        raise ValueError("Blocked unsafe generated relative path: %r" % (rel_path,))
+    if os.path.isabs(rel_path) or os.path.splitdrive(rel_path)[0]:
+        raise ValueError("Blocked absolute or drive-prefixed generated path: %r" % (rel_path,))
     norm_rel = rel_path.replace("\\", "/").lstrip("/")
-    abs_target_dir = ensure_within_root(workspace_root, target_dir)
-    full_path = ensure_within_root(workspace_root, os.path.join(abs_target_dir, norm_rel))
+    if not norm_rel or (os.name == "nt" and ":" in norm_rel):
+        raise ValueError("Blocked unsafe generated relative path: %r" % (rel_path,))
+    for seg in norm_rel.lower().split("/"):
+        cleaned_seg = seg.rstrip(". ") if os.name == "nt" else seg
+        if cleaned_seg in ("..", ".git"):
+            raise ValueError("Blocked unsafe generated relative path: %r" % (rel_path,))
+
+    abs_target_dir = ensure_within_root(workspace_root, target_dir, block_git=True)
+    full_path = ensure_within_root(abs_target_dir, norm_rel, block_git=True)
+    ensure_within_root(workspace_root, full_path, block_git=True)
+
+    if os.path.islink(full_path):
+        raise ValueError("Refusing to target symlink path: %r" % (rel_path,))
 
     if not os.path.exists(full_path):
         if not dry_run:
@@ -101,7 +129,7 @@ def plan_and_apply_file(
     try:
         with open(full_path, "r", encoding="utf-8") as fh:
             existing = fh.read()
-    except OSError as exc:
+    except (OSError, UnicodeDecodeError) as exc:
         return PlannedFile(rel_path=norm_rel, action="conflict", reason="read error: %s" % exc)
 
     merged, err = merge_marked_regions(existing, regions, comment_prefix=comment_prefix)

@@ -19,29 +19,84 @@ CACHE_FILE_NAME = "cache.json"
 SNAPSHOT_FILE_NAME = "snapshot.json"
 
 
-def ensure_within_root(root: str, target_path: str) -> str:
-    """Resolve target_path and raise ValueError if it escapes root."""
-    root_abs = os.path.abspath(root)
-    full = os.path.abspath(target_path if os.path.isabs(target_path) else os.path.join(root_abs, target_path))
+def _has_git_component(path_str: str) -> bool:
+    """Return True if any path component equals '.git' (normalizing case and Windows trailing dots/spaces)."""
+    norm = os.path.normcase(os.path.abspath(path_str)).replace("\\", "/")
+    for seg in norm.split("/"):
+        cleaned = seg.rstrip(". ") if os.name == "nt" else seg
+        if cleaned == ".git":
+            return True
+    return False
+
+
+def _is_subpath(candidate: str, root_path: str) -> bool:
+    c_norm = os.path.normcase(os.path.abspath(candidate))
+    r_norm = os.path.normcase(os.path.abspath(root_path))
     try:
-        common = os.path.commonpath([root_abs, full])
-    except ValueError as exc:
-        raise ValueError("Blocked path outside workspace root: %s" % target_path) from exc
-    if common != root_abs:
+        return os.path.commonpath([c_norm, r_norm]) == r_norm
+    except ValueError:
+        return False
+
+
+def _resolve_real_with_ancestors(abs_path: str) -> str:
+    """Resolve symlinks and Windows junctions (including dangling ones via lexists) up to nearest existing ancestor."""
+    if os.path.lexists(abs_path):
+        return os.path.realpath(abs_path)
+    probe = abs_path
+    tail_parts: List[str] = []
+    while not os.path.lexists(probe):
+        parent, base = os.path.split(probe)
+        if parent == probe:
+            break
+        tail_parts.append(base)
+        probe = parent
+    return os.path.join(os.path.realpath(probe), *reversed(tail_parts))
+
+
+def ensure_within_root(root: str, target_path: str, block_git: bool = True) -> str:
+    """Resolve target_path (including symlinks & junctions) and raise ValueError if it escapes root or touches .git."""
+    if not isinstance(target_path, str) or not target_path.strip():
+        raise ValueError("Blocked empty target path.")
+    if "\x00" in target_path:
+        raise ValueError("Blocked NUL byte in path.")
+    _, tail = os.path.splitdrive(target_path)
+    if os.name == "nt" and ":" in tail:
+        raise ValueError("Blocked alternate data stream syntax in path: %s" % target_path)
+
+    root_abs = os.path.abspath(root)
+    root_real = os.path.realpath(root_abs)
+    joined = target_path if os.path.isabs(target_path) else os.path.join(root_abs, target_path)
+    full = os.path.abspath(joined)
+    real_target = _resolve_real_with_ancestors(full)
+
+    if not _is_subpath(full, root_abs) or not _is_subpath(real_target, root_real):
         raise ValueError("Blocked path outside workspace root: %s" % target_path)
+
+    if block_git and (_has_git_component(full) or _has_git_component(real_target)):
+        raise ValueError("Blocked path inside .git directory: %s" % target_path)
+
     return full
 
 
 def atomic_write_text(root: str, rel_or_abs_path: str, content: str) -> str:
-    """Atomically write UTF-8 LF text inside root using temp file + os.replace."""
-    full = ensure_within_root(root, rel_or_abs_path)
+    """Atomically write UTF-8 LF text inside root using temp file + os.replace (symlink, junction & .git safe)."""
+    full = ensure_within_root(root, rel_or_abs_path, block_git=True)
+    if os.path.islink(full):
+        raise ValueError("Refusing to overwrite symlink target: %s" % rel_or_abs_path)
     parent = os.path.dirname(full)
     os.makedirs(parent, exist_ok=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".memir_tmp_", dir=parent)
+    ensure_within_root(root, parent, block_git=True)
+    ensure_within_root(root, full, block_git=True)
+    real_parent = os.path.realpath(parent)
+    real_full = os.path.join(real_parent, os.path.basename(full))
+    if os.path.islink(real_full):
+        raise ValueError("Refusing to overwrite symlink target: %s" % rel_or_abs_path)
+    ensure_within_root(os.path.realpath(os.path.abspath(root)), real_full, block_git=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".memir_tmp_", dir=real_parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)
-        os.replace(tmp_path, full)
+        os.replace(tmp_path, real_full)
     except Exception:
         try:
             os.unlink(tmp_path)
@@ -64,8 +119,12 @@ def snapshot_path(root: str) -> str:
 
 
 def load_cache(root: str) -> Dict:
-    """Strictly read-only load of .memir/cache.json (returns empty structure if absent)."""
+    """Strictly read-only load of .memir/cache.json (returns empty structure if absent or symlink-escaped)."""
     p = cache_path(root)
+    try:
+        ensure_within_root(root, p, block_git=True)
+    except ValueError:
+        return {"version": 1, "files": {}}
     if not os.path.isfile(p):
         return {"version": 1, "files": {}}
     try:
@@ -252,6 +311,10 @@ def update_cache(
 
 def load_snapshot(root: str) -> Optional[Dict]:
     p = snapshot_path(root)
+    try:
+        ensure_within_root(root, p, block_git=True)
+    except ValueError:
+        return None
     if not os.path.isfile(p):
         return None
     try:

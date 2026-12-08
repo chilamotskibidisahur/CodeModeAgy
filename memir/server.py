@@ -26,8 +26,43 @@ except Exception:
     pass
 
 DEFAULT_MAX_CHARS = 8800
+MAX_WRITE_PAYLOAD_BYTES = 262144  # 256 KB guard against oversized write payloads
+DEFAULT_PROTOCOL = "2025-06-18"
 SERVER_MODE = "readonly" if "--readonly" in sys.argv[1:] else "split"
 SEND_LOCK = threading.Lock()
+WRITE_LOCK = threading.Lock()
+
+
+def _parse_workspace_root(argv) -> str:
+    env_root = (os.environ.get("MEMIR_WORKSPACE_ROOT") or "").strip()
+    cli_root = ""
+    cli_specified = False
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--workspace-root":
+            cli_specified = True
+            if i + 1 >= len(argv) or not argv[i + 1].strip() or argv[i + 1].startswith("--"):
+                raise SystemExit("--workspace-root requires a non-empty directory path.")
+            cli_root = argv[i + 1].strip()
+            i += 2
+            continue
+        if a.startswith("--workspace-root="):
+            cli_specified = True
+            cli_root = a.split("=", 1)[1].strip()
+            if not cli_root:
+                raise SystemExit("--workspace-root= requires a non-empty directory path.")
+        i += 1
+    chosen = cli_root if cli_specified else env_root
+    if not chosen:
+        return ""
+    resolved = os.path.realpath(os.path.abspath(chosen))
+    if not os.path.isdir(resolved):
+        raise SystemExit("--workspace-root directory does not exist: %s" % chosen)
+    return resolved
+
+
+WORKSPACE_ROOT = _parse_workspace_root(sys.argv)
 
 IR_READ_TOOL = {
     "name": "ir_read",
@@ -86,10 +121,21 @@ def _text_result(text: str, is_error: bool = False) -> dict:
 
 
 def _resolve_cwd(raw_cwd) -> tuple:
-    cwd = raw_cwd or os.getcwd()
+    from memir.cache import _has_git_component
+
+    cwd = raw_cwd or WORKSPACE_ROOT or os.getcwd()
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
         return None, "Directory does not exist: %s" % cwd
-    return os.path.abspath(cwd), None
+    abs_cwd = os.path.abspath(cwd)
+    real_cwd = os.path.realpath(abs_cwd)
+    if _has_git_component(abs_cwd) or _has_git_component(real_cwd):
+        return None, "Blocked cwd inside .git directory: %s" % cwd
+    if WORKSPACE_ROOT:
+        try:
+            memir.ensure_within_root(WORKSPACE_ROOT, real_cwd, block_git=True)
+        except ValueError as exc:
+            return None, "Blocked cwd outside --workspace-root (%s): %s" % (WORKSPACE_ROOT, exc)
+    return real_cwd, None
 
 
 def do_ir_read(args: dict) -> dict:
@@ -142,7 +188,7 @@ def do_ir_read(args: dict) -> dict:
             items = memir.load_memory(work_dir)
             return _text_result(memir.render_memory(items).rstrip("\n"))
         if op == "handoff":
-            cap = min(max_chars, int(args.get("max_chars") or 6000))
+            cap = min(max_chars, 6000) if args.get("max_chars") is None else max_chars
             return _text_result(memir.build_handoff(work_dir, task=target or "resume task", max_chars=cap))
         if op == "stale":
             return _text_result(memir.check_stale(work_dir, paths=paths, max_chars=max_chars))
@@ -164,55 +210,65 @@ def do_ir_write(args: dict) -> dict:
         return _text_result(err or "Invalid cwd", True)
 
     payload = str(args.get("payload") or "")
+    if len(payload.encode("utf-8", "replace")) > MAX_WRITE_PAYLOAD_BYTES:
+        return _text_result("Payload exceeds %d-byte safety limit." % MAX_WRITE_PAYLOAD_BYTES, True)
 
-    try:
-        if op == "cache":
-            dry_run = bool(args.get("dry_run", False))
-            data = json.loads(payload) if payload.strip() else {}
-            if not isinstance(data, dict):
-                return _text_result("op='cache' expects JSON object payload.", True)
-            if "summaries" in data or "file_summaries" in data:
-                sums = data.get("summaries") if isinstance(data.get("summaries"), dict) else {}
-                fsums = data.get("file_summaries") if isinstance(data.get("file_summaries"), dict) else {}
-                prune = bool(data.get("prune", True))
-            else:
-                sums = data
-                fsums = {}
-                prune = True
-            res = memir.update_map_summaries(sums, file_summaries=fsums, root=work_dir, prune=prune, dry_run=dry_run)
-            return _text_result(json.dumps(res, ensure_ascii=False))
+    with WRITE_LOCK:
+        try:
+            if op == "cache":
+                dry_run = bool(args.get("dry_run", False))
+                data = json.loads(payload) if payload.strip() else {}
+                if not isinstance(data, dict):
+                    return _text_result("op='cache' expects JSON object payload.", True)
+                if "summaries" in data or "file_summaries" in data:
+                    sums = data.get("summaries") if isinstance(data.get("summaries"), dict) else {}
+                    fsums = data.get("file_summaries") if isinstance(data.get("file_summaries"), dict) else {}
+                    prune = bool(data.get("prune", True))
+                else:
+                    sums = data
+                    fsums = {}
+                    prune = True
+                res = memir.update_map_summaries(sums, file_summaries=fsums, root=work_dir, prune=prune, dry_run=dry_run)
+                return _text_result(json.dumps(res, ensure_ascii=False))
 
-        if op == "memory":
-            dry_run = bool(args.get("dry_run", False))
-            if not payload.strip():
-                return _text_result("op='memory' requires delta lines in 'payload' (+ / ~ / -).", True)
-            res = memir.apply_memory_delta(work_dir, payload, dry_run=dry_run)
-            return _text_result(json.dumps(res, ensure_ascii=False), is_error=bool(res.get("errors")))
+            if op == "memory":
+                dry_run = bool(args.get("dry_run", False))
+                if not payload.strip():
+                    return _text_result("op='memory' requires delta lines in 'payload' (+ / ~ / -).", True)
+                res = memir.apply_memory_delta(work_dir, payload, dry_run=dry_run)
+                return _text_result(json.dumps(res, ensure_ascii=False), is_error=bool(res.get("errors")))
 
-        if op == "snapshot":
-            dry_run = bool(args.get("dry_run", False))
-            ir_text = memir.repo_map(work_dir, lod=0, max_chars=DEFAULT_MAX_CHARS)
-            res = memir.save_snapshot(work_dir, ir_text, label=payload.strip() or None, dry_run=dry_run)
-            return _text_result(json.dumps(res, ensure_ascii=False))
+            if op == "snapshot":
+                dry_run = bool(args.get("dry_run", False))
+                ir_text = memir.repo_map(work_dir, lod=0, max_chars=DEFAULT_MAX_CHARS)
+                res = memir.save_snapshot(work_dir, ir_text, label=payload.strip() or None, dry_run=dry_run)
+                return _text_result(json.dumps(res, ensure_ascii=False))
 
-        if op == "compile":
-            dry_run = True if "dry_run" not in args else bool(args.get("dry_run"))
-            ir_input = payload.strip() or memir.repo_map(work_dir, lod=0, max_chars=DEFAULT_MAX_CHARS)
-            target_dir = args.get("target_dir") or work_dir
-            adapter = str(args.get("adapter") or "").strip() or None
-            res = memir.compile_ir(
-                ir_input,
-                target_dir=target_dir,
-                workspace_root=work_dir,
-                adapter_name=adapter,
-                dry_run=dry_run,
-            )
-            out = res.to_dict()
-            return _text_result(json.dumps(out, ensure_ascii=False), is_error=not out["ok"])
+            if op == "compile":
+                from memir.cache import _is_subpath
 
-        return _text_result("Invalid ir_write op: %r" % (op,), True)
-    except Exception as exc:
-        return _text_result("ir_write(%s) error: %s" % (op, exc), True)
+                dry_run = True if args.get("dry_run") is None else bool(args.get("dry_run"))
+                ir_input = payload.strip() or memir.repo_map(work_dir, lod=0, max_chars=DEFAULT_MAX_CHARS)
+                raw_td = args.get("target_dir") or work_dir
+                if isinstance(raw_td, str) and os.path.isabs(raw_td) and "\x00" not in raw_td and not (os.name == "nt" and ":" in os.path.splitdrive(raw_td)[1]):
+                    raw_cwd_abs = os.path.abspath(str(args.get("cwd") or WORKSPACE_ROOT or os.getcwd()))
+                    if _is_subpath(raw_td, raw_cwd_abs):
+                        raw_td = os.path.relpath(os.path.abspath(raw_td), raw_cwd_abs)
+                target_dir = raw_td
+                adapter = str(args.get("adapter") or "").strip() or None
+                res = memir.compile_ir(
+                    ir_input,
+                    target_dir=target_dir,
+                    workspace_root=work_dir,
+                    adapter_name=adapter,
+                    dry_run=dry_run,
+                )
+                out = res.to_dict()
+                return _text_result(json.dumps(out, ensure_ascii=False), is_error=not out["ok"])
+
+            return _text_result("Invalid ir_write op: %r" % (op,), True)
+        except Exception as exc:
+            return _text_result("ir_write(%s) error: %s" % (op, exc), True)
 
 
 def _send(obj: dict) -> None:
@@ -226,17 +282,20 @@ def _handle_request(req: dict) -> None:
     req_id = req.get("id")
     method = req.get("method")
     if method == "initialize":
+        params = req.get("params") or {}
+        requested = params.get("protocolVersion") or DEFAULT_PROTOCOL
         _send({
             "jsonrpc": "2.0",
             "id": req_id,
             "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
+                "protocolVersion": requested,
+                "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": "memir", "version": memir.__version__},
                 "instructions": (
-                    "MemIR v1.0 (%s mode): use ir_read (0 disk writes, 0 exec) for ASCII project maps, "
-                    "symbol slices, memory, handoffs, stale/lint/delta; use ir_write for atomic cache/memory/compile."
-                    % SERVER_MODE
+                    "MemIR v%s (%s mode): use ir_read (0 disk writes, 0 exec) for ASCII project maps, "
+                    "symbol slices, static callers heuristic, memory, handoffs, stale/lint/delta; "
+                    "use ir_write for workspace-bounded atomic cache/memory/compile."
+                    % (memir.__version__, SERVER_MODE)
                 ),
             },
         })
@@ -247,9 +306,11 @@ def _handle_request(req: dict) -> None:
         _send({"jsonrpc": "2.0", "id": req_id, "result": {"tools": get_active_tools()}})
         return
     if method == "tools/call":
-        params = req.get("params") or {}
+        raw_params = req.get("params")
+        params = raw_params if isinstance(raw_params, dict) else {}
         name = params.get("name")
-        args = params.get("arguments") or {}
+        raw_args = params.get("arguments")
+        args = raw_args if isinstance(raw_args, dict) else {}
         if name == "ir_read":
             res = do_ir_read(args)
         elif name == "ir_write":
@@ -270,6 +331,8 @@ def main() -> int:
         try:
             req = json.loads(line)
         except ValueError:
+            continue
+        if not isinstance(req, dict):
             continue
         if req.get("method") == "tools/call":
             threading.Thread(target=_handle_request, args=(req,), daemon=True).start()

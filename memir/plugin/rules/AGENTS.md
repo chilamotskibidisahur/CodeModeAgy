@@ -1,4 +1,4 @@
-# MemIR v1.0 — Tokenizer-Native Project IR & Naming Rules
+# MemIR v1.1.1 — Tokenizer-Native Project IR & Naming Rules
 
 > **Core Discipline:** Keep reads pure-ASCII, zero-spill (`<= 8,800 B`), and read-only via `ir_read`. Never overwrite hand-written user logic when using `ir_write(op="compile")`. Never dump full small files through an 8.8 KB-capped REPL — use parallel built-in `read_file` for whole small files (`<= 8`-file repos) and `ir_read(op="map"|"callers"|"slice"|"handoff")` on `>= 15`-file repos.
 
@@ -7,7 +7,7 @@
 | Task | Tool & Call |
 |---|---|
 | Understand unfamiliar repo (`>=15` files; on tiny `<=8`-file repos parallel `read_file` is faster) | `ir_read(op="map", cwd="<repo>", lod=0)` |
-| Find exact caller files & line numbers (`@L..`) | `ir_read(op="callers", cwd="<repo>", target="<sym_or_mod:sym>")` |
+| Find caller files & line numbers (static heuristic; verify dynamic dispatch via tests) | `ir_read(op="callers", cwd="<repo>", target="<sym_or_mod:sym>")` |
 | Trace a feature / 1-hop neighborhood (`< callers`, `> callees`) | `ir_read(op="map", cwd="<repo>", target="<keyword_or_mod:sym>", lod=1)` |
 | Inspect 1 or multiple function bodies in 1 call | `ir_read(op="slice", cwd="<repo>", target="mod:fn1,mod:fn2")` or `paths=[...]` |
 | Prepare subagent brief or post-`/compact` resume | `ir_read(op="handoff", cwd="<repo>", target="<task>", max_chars=6000)` |

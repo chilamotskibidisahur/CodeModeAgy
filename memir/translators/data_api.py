@@ -4,6 +4,7 @@ Preserves all hand-written business logic outside @memir:begin..@memir:end marke
 """
 from __future__ import annotations
 
+import json
 import os
 import re
 from typing import Dict, List, Optional
@@ -33,10 +34,60 @@ _TS_TYPE_MAP = {
 }
 
 
+_ALLOWED_HTTP_METHODS = {"GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"}
+
+_RESERVED_IDENTS = {
+    "class", "def", "return", "import", "from", "global", "nonlocal", "lambda", "pass", "break",
+    "continue", "raise", "try", "except", "finally", "with", "as", "assert", "del", "yield",
+    "async", "await", "if", "elif", "else", "for", "while", "in", "is", "not", "and", "or",
+    "none", "true", "false", "null", "function", "var", "let", "const", "export", "default",
+    "new", "this", "super", "extends", "implements", "interface", "enum", "switch", "case",
+    "catch", "throw", "void", "typeof", "do", "instanceof", "select", "table", "drop", "insert",
+    "update", "delete", "where", "order", "group", "create", "alter", "index", "values", "join",
+    "when", "then", "end", "exec", "eval",
+}
+
+
+def _safe_ident(raw: str, fallback: str = "field") -> str:
+    clean = re.sub(r"[^A-Za-z0-9_]+", "_", str(raw or "")).strip("_")
+    if not clean:
+        clean = fallback
+    if clean[0].isdigit():
+        clean = "_" + clean
+    if clean.lower() in _RESERVED_IDENTS:
+        clean = clean + "_"
+    return clean[:64]
+
+
+def _safe_class_name(raw: str, fallback: str = "Record") -> str:
+    clean = re.sub(r"[^A-Za-z0-9_]+", "_", str(raw or "")).strip("_")
+    if not clean:
+        clean = fallback
+    if clean[0].isdigit():
+        clean = "M_" + clean
+    if clean.lower() in _RESERVED_IDENTS:
+        clean = clean + "Model"
+    return clean[:64]
+
+
+def _safe_http_method(raw: str) -> str:
+    m = str(raw or "GET").strip().upper()
+    return m if m in _ALLOWED_HTTP_METHODS else "GET"
+
+
+def _safe_route_path(raw: str) -> str:
+    s = re.sub(r"[\r\n\x00]+", "", str(raw or "/")).strip()
+    if not s:
+        return "/"
+    if not s.startswith("/"):
+        s = "/" + s
+    return s[:256]
+
+
 def _snake(name: str) -> str:
     s = re.sub(r"([A-Z]+)([A-Z][a-z])", r"\1_\2", name)
     s = re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", s)
-    return re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower() or "item"
+    return _safe_ident(re.sub(r"[^a-zA-Z0-9]+", "_", s).strip("_").lower(), fallback="item")
 
 
 def _handler_name(rt: IRRoute) -> str:
@@ -44,10 +95,10 @@ def _handler_name(rt: IRRoute) -> str:
         h = rt.handler.rsplit(":", 1)[-1].rsplit(".", 1)[-1]
         clean = re.sub(r"[^A-Za-z0-9_]", "_", h).strip("_")
         if clean:
-            return clean
-    segs = [re.sub(r"[^A-Za-z0-9]", "", s) for s in rt.path.strip("/").split("/") if s and not s.startswith(("{", ":"))]
+            return _safe_ident(clean, fallback="route_handler")
+    segs = [re.sub(r"[^A-Za-z0-9]", "", s) for s in _safe_route_path(rt.path).strip("/").split("/") if s and not s.startswith(("{", ":"))]
     suffix = "_".join(segs[:3]) or "root"
-    return "%s_%s" % (rt.method.lower(), suffix.lower())
+    return _safe_ident("%s_%s" % (_safe_http_method(rt.method).lower(), suffix.lower()), fallback="route_handler")
 
 
 def _render_sql_body(tables: List[IRTable]) -> str:
@@ -65,7 +116,7 @@ def _render_sql_body(tables: List[IRTable]) -> str:
                 cons.append("NOT NULL")
             if "uniq" in cset or "unique" in cset:
                 cons.append("UNIQUE")
-            col_lines.append("  %s %s%s" % (f.name, sql_t, (" " + " ".join(cons)) if cons else ""))
+            col_lines.append("  %s %s%s" % (_safe_ident(f.name, "col"), sql_t, (" " + " ".join(cons)) if cons else ""))
         if not col_lines:
             col_lines.append("  id TEXT PRIMARY KEY")
         stmts.append("CREATE TABLE IF NOT EXISTS %s (\n%s\n);" % (_snake(tbl.name), ",\n".join(col_lines)))
@@ -75,14 +126,14 @@ def _render_sql_body(tables: List[IRTable]) -> str:
 def _render_py_models_body(tables: List[IRTable]) -> str:
     blocks: List[str] = []
     for tbl in tables:
-        lines = ["@dataclass", "class %s:" % tbl.name]
+        lines = ["@dataclass", "class %s:" % _safe_class_name(tbl.name)]
         if not tbl.fields:
             lines.append("    id: str = ''")
         for f in tbl.fields:
             base_t = f.type_name.split("|")[0].lower()
             py_t = _PY_TYPE_MAP.get(base_t, "str")
             default = "0" if py_t == "int" else ("0.0" if py_t == "float" else ("False" if py_t == "bool" else ("field(default_factory=dict)" if py_t == "dict" else "''")))
-            lines.append("    %s: %s = %s" % (f.name, py_t, default))
+            lines.append("    %s: %s = %s" % (_safe_ident(f.name, "field"), py_t, default))
         lines.append("")
         lines.append("    def to_dict(self) -> Dict[str, Any]:")
         lines.append("        return asdict(self)")
@@ -93,7 +144,7 @@ def _render_py_models_body(tables: List[IRTable]) -> str:
 def _render_py_routes_body(routes: List[IRRoute]) -> str:
     lines = ["ROUTES: List[Tuple[str, str, str]] = ["]
     for rt in routes:
-        lines.append("    (%r, %r, %r)," % (rt.method.upper(), rt.path, _handler_name(rt)))
+        lines.append("    (%r, %r, %r)," % (_safe_http_method(rt.method), _safe_route_path(rt.path), _handler_name(rt)))
     lines.append("]")
     return "\n".join(lines)
 
@@ -101,11 +152,11 @@ def _render_py_routes_body(routes: List[IRRoute]) -> str:
 def _render_ts_types_body(tables: List[IRTable]) -> str:
     blocks: List[str] = []
     for tbl in tables:
-        lines = ["export interface %s {" % tbl.name]
+        lines = ["export interface %s {" % _safe_class_name(tbl.name)]
         for f in tbl.fields:
             base_t = f.type_name.split("|")[0].lower()
             ts_t = _TS_TYPE_MAP.get(base_t, "string")
-            lines.append("  %s: %s;" % (f.name, ts_t))
+            lines.append("  %s: %s;" % (_safe_ident(f.name, "field"), ts_t))
         lines.append("}")
         blocks.append("\n".join(lines))
     return "\n\n".join(blocks) if blocks else "// no tables declared"
@@ -114,7 +165,14 @@ def _render_ts_types_body(tables: List[IRTable]) -> str:
 def _render_js_routes_body(routes: List[IRRoute]) -> str:
     lines = ["export const ROUTES = ["]
     for rt in routes:
-        lines.append('  { method: "%s", path: "%s", handler: "%s" },' % (rt.method.upper(), rt.path, _handler_name(rt)))
+        lines.append(
+            "  { method: %s, path: %s, handler: %s },"
+            % (
+                json.dumps(_safe_http_method(rt.method)),
+                json.dumps(_safe_route_path(rt.path)),
+                json.dumps(_handler_name(rt)),
+            )
+        )
     lines.append("];")
     return "\n".join(lines)
 
@@ -177,7 +235,7 @@ class DataApiTranslator(TranslatorAdapter):
                 + "  const m = String(method || '').toUpperCase();\n"
                 + "  const hit = ROUTES.find((r) => r.method === m && r.path === path);\n"
                 + "  if (!hit) return { status: 404, body: { error: 'not_found' } };\n"
-                + "  const fn = handlers && handlers[hit.handler];\n"
+                + "  const fn = handlers && Object.prototype.hasOwnProperty.call(handlers, hit.handler) ? handlers[hit.handler] : undefined;\n"
                 + "  if (typeof fn !== 'function') return { status: 501, body: { error: 'unimplemented', handler: hit.handler } };\n"
                 + "  return fn(payload);\n"
                 + "}\n\n"

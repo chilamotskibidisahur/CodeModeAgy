@@ -13,7 +13,7 @@ import os
 import re
 from typing import Dict, List, Tuple
 
-from .cache import MEMIR_DIR_NAME, atomic_write_text
+from .cache import MEMIR_DIR_NAME, atomic_write_text, ensure_within_root
 from .syntax import IRMemoryItem, ascii_sanitize, format_memory_line
 
 MEMORY_FILE_NAME = "memory.ir"
@@ -29,8 +29,12 @@ def memory_path(root: str) -> str:
 
 
 def load_memory(root: str) -> List[IRMemoryItem]:
-    """Strictly read-only load of .memir/memory.ir."""
+    """Strictly read-only load of .memir/memory.ir (symlink-safe)."""
     p = memory_path(root)
+    try:
+        ensure_within_root(root, p, block_git=True)
+    except ValueError:
+        return []
     if not os.path.isfile(p):
         return []
     try:

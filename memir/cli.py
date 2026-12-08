@@ -70,7 +70,7 @@ def main(argv: Optional[List[str]] = None) -> int:
 
     pcomp = sub.add_parser("compile", help="Compile MemIR document via selective TranslatorAdapter")
     pcomp.add_argument("--ir", default=None, help="Path to MemIR file or '-' for stdin (default: live repo map)")
-    pcomp.add_argument("--target", required=True, help="Output directory inside workspace")
+    pcomp.add_argument("--target", "--target-dir", dest="target", required=True, help="Output directory inside workspace")
     pcomp.add_argument("--adapter", default=None, help="Adapter name (data_api | scene_ci)")
     pcomp.add_argument("--lang", default=None, help="Target language override (python | node)")
     pcomp.add_argument("--mode", default=None, help="Adapter mode override (ci | 3d)")

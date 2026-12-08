@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v1.1.0 — zero-dependency split-privilege MCP, MemIR RepoMap & persistent Python REPL.
+"""CodeModeAgy MCP server v1.1.1 — zero-dependency split-privilege MCP, MemIR RepoMap & persistent Python REPL.
 
 Provides three tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - cm_read  : static read-only (zero exec, Plan Mode safe) search/outline/slices/diff/map
@@ -35,7 +35,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
@@ -888,7 +888,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v1.1.0 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
+                    "CodeModeAgy v1.1.1 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
                     % SERVER_MODE

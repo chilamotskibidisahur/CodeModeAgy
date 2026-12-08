@@ -33,7 +33,7 @@ from .syntax import (
 )
 from .translators import CompileResult, TranslatorAdapter, compile_ir, get_adapter, list_adapters, register_adapter
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"
 
 
 def extract_project(root: str = ".") -> Tuple[IRDocument, Dict[str, IRSymbol]]:
