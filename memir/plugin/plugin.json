@@ -1,0 +1,5 @@
+{
+  "name": "memir",
+  "version": "1.0.0",
+  "description": "Dual-Use Tokenizer-Native Project IR & RepoMap MCP plugin (0 dependencies, ASCII-native, read/write split)."
+}

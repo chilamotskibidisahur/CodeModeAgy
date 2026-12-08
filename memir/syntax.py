@@ -1,0 +1,803 @@
+"""MemIR v1.0 formal ASCII tokenizer-native syntax, AST, parser, LOD renderer & delta codec.
+
+Zero external dependencies (Python 3.8+ stdlib).
+Strictly pure ASCII syntax tokens (zero Unicode box-drawing chars).
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Sequence, Tuple
+
+DEFAULT_MAX_CHARS = 8800
+HARD_MAX_CHARS = 8800
+
+_STOP_FILLER = {
+    "a", "an", "the", "that", "which", "this", "these", "those",
+    "function", "method", "helper", "used", "just", "simply", "basically",
+}
+
+_UNICODE_CLEAN_MAP = str.maketrans({
+    "\u2190": "<",
+    "\u2192": ">",
+    "\u2014": "-",
+    "\u2013": "-",
+    "\u2018": "'",
+    "\u2019": "'",
+    "\u201c": '"',
+    "\u201d": '"',
+    "\u2026": "...",
+    "\u00a0": " ",
+})
+
+
+def ascii_sanitize(text: str, allow_utf8_payload: bool = False) -> str:
+    """Normalize typography to compact ASCII (strip Unicode box/arrow noise)."""
+    if not text:
+        return ""
+    s = str(text).translate(_UNICODE_CLEAN_MAP)
+    s = re.sub(r"[\r\n\t]+", " ", s)
+    s = re.sub(r"\s{2,}", " ", s).strip()
+    if not allow_utf8_payload:
+        s = s.encode("ascii", "ignore").decode("ascii")
+    return s
+
+
+def telegraphic(text: str, max_words: int = 12, allow_utf8_payload: bool = True) -> str:
+    """Compress a description into telegraphic style (<= max_words, single line)."""
+    s = ascii_sanitize(text, allow_utf8_payload=allow_utf8_payload)
+    if not s:
+        return ""
+    # Take first sentence if multiple
+    s = re.split(r"(?<=[.!?])\s+", s, maxsplit=1)[0].rstrip(" .;:!")
+    words = s.split()
+    if len(words) > max_words:
+        # Drop leading English filler articles/boilerplate words first
+        filtered = []
+        for idx, w in enumerate(words):
+            if idx < len(words) - 1 and w.lower() in _STOP_FILLER and len(words) - len(filtered) > max_words:
+                continue
+            filtered.append(w)
+        words = filtered[:max_words]
+    return " ".join(words)
+
+
+def slice_utf8_bytes(text: str, max_bytes: int, suffix: str = "\n... [truncated]") -> str:
+    """Truncate text cleanly at UTF-8 byte boundary without splitting characters."""
+    if max_bytes <= 0:
+        return ""
+    raw = text.encode("utf-8", "replace")
+    if len(raw) <= max_bytes:
+        return text
+    suf_raw = suffix.encode("utf-8")
+    budget = max(0, max_bytes - len(suf_raw))
+    cut = raw[:budget].decode("utf-8", "ignore")
+    # Prefer cutting on newline if we keep at least 75% of budget
+    nl = cut.rfind("\n")
+    if nl >= int(len(cut) * 0.75):
+        cut = cut[:nl]
+    return cut.rstrip() + suffix
+
+
+@dataclass
+class IRSymbol:
+    sym_id: str          # Canonical <mod>:<Class.func> or <mod>:<func>
+    local_key: str       # File-local <Class.func> or <func> (stable cache key)
+    kind: str            # "fn" or "cls"
+    name: str            # Bare symbol name
+    cls_name: Optional[str]
+    rel_path: str
+    start_line: int
+    end_line: int
+    args: str = ""
+    bases: str = ""
+    docstring: str = ""
+    auto_hint: str = ""
+    body_sha1: str = ""
+    raw_calls: List[str] = field(default_factory=list)
+    callers: List[str] = field(default_factory=list)
+    callees: List[str] = field(default_factory=list)
+    summary: str = ""
+    summary_source: str = ""  # "cache" | "doc" | "stale" | "auto" | ""
+
+    @property
+    def hotness(self) -> int:
+        return len(self.callers) * 2 + len(self.callees)
+
+
+@dataclass
+class IRRoute:
+    method: str
+    path: str
+    rel_path: str
+    start_line: int
+    end_line: int
+    handler: str = ""
+    intent: str = ""
+
+
+@dataclass
+class IRTableField:
+    name: str
+    type_name: str
+    constraints: List[str] = field(default_factory=list)
+
+
+@dataclass
+class IRTable:
+    name: str
+    fields: List[IRTableField] = field(default_factory=list)
+    rel_path: str = ""
+
+
+@dataclass
+class IRUI:
+    name: str
+    props: str = ""
+    state: str = ""
+    targets: List[str] = field(default_factory=list)
+    intent: str = ""
+    rel_path: str = ""
+
+
+@dataclass
+class IREnv:
+    name: str
+    required: bool = False
+    purpose: str = ""
+    rel_path: str = ""
+
+
+@dataclass
+class IRFile:
+    rel_path: str
+    mod_key: str
+    lang: str
+    file_sha1: str
+    line_count: int
+    file_summary: str = ""
+    imports: List[str] = field(default_factory=list)
+    symbols: List[IRSymbol] = field(default_factory=list)
+    routes: List[IRRoute] = field(default_factory=list)
+    tables: List[IRTable] = field(default_factory=list)
+    uis: List[IRUI] = field(default_factory=list)
+    envs: List[IREnv] = field(default_factory=list)
+
+    @property
+    def hotness(self) -> int:
+        return sum(s.hotness for s in self.symbols) + len(self.routes) * 2 + len(self.tables)
+
+
+@dataclass
+class IRMemoryItem:
+    tag: str       # RULE | DECISION | DONE | BUG | NEXT
+    item_id: str   # R1, D1, X1, B1, N1
+    body: str      # payload (for BUG: "<target> | <issue>")
+
+
+@dataclass
+class IRDeltaItem:
+    op: str        # "~" | "+" | "-"
+    target: str
+    text: str
+
+
+@dataclass
+class IRDocument:
+    project_name: str = "project"
+    stack: List[str] = field(default_factory=list)
+    profile: str = "core"
+    files: List[IRFile] = field(default_factory=list)
+    tables: List[IRTable] = field(default_factory=list)
+    routes: List[IRRoute] = field(default_factory=list)
+    uis: List[IRUI] = field(default_factory=list)
+    envs: List[IREnv] = field(default_factory=list)
+    memory: List[IRMemoryItem] = field(default_factory=list)
+    deltas: List[IRDeltaItem] = field(default_factory=list)
+    extra_docs_count: int = 0
+    cache_stats: Dict[str, int] = field(default_factory=dict)
+
+
+def _fmt_edge_list(items: Sequence[str], cap: int = 3) -> str:
+    if not items:
+        return ""
+    uniq = list(dict.fromkeys(items))
+    shown = uniq[:cap]
+    more = len(uniq) - len(shown)
+    out = ",".join(shown)
+    if more > 0:
+        out += "+%d" % more
+    return out
+
+
+def format_symbol_line(sym: IRSymbol) -> str:
+    """Format a single pure-ASCII MemIR symbol line."""
+    if sym.kind == "cls":
+        bases = "(%s)" % sym.bases if sym.bases else ""
+        head = "  cls %s%s L%d-%d" % (sym.sym_id, bases, sym.start_line, sym.end_line)
+    else:
+        args = ascii_sanitize(sym.args, allow_utf8_payload=False)
+        if len(args) > 48:
+            args = args[:45] + "..."
+        head = "  fn %s(%s) L%d-%d" % (sym.sym_id, args, sym.start_line, sym.end_line)
+
+    parts = [head]
+    c_in = _fmt_edge_list(sym.callers, cap=3)
+    c_out = _fmt_edge_list(sym.callees, cap=3)
+    if c_in:
+        parts.append("< " + c_in)
+    if c_out:
+        parts.append("> " + c_out)
+
+    desc = ""
+    if sym.summary:
+        if sym.summary_source == "stale":
+            desc = "[stale] " + telegraphic(sym.summary, max_words=10)
+        elif sym.summary_source == "auto":
+            desc = "~" + telegraphic(sym.summary, max_words=10)
+        else:
+            desc = telegraphic(sym.summary, max_words=12)
+    elif sym.docstring:
+        desc = telegraphic(sym.docstring, max_words=12)
+    elif sym.auto_hint:
+        desc = "~" + telegraphic(sym.auto_hint, max_words=10)
+
+    line = " ".join(parts)
+    if desc:
+        line += " | " + desc
+    return line
+
+
+def format_route_line(rt: IRRoute) -> str:
+    line = "  route %s %s L%d-%d" % (rt.method.upper(), rt.path, rt.start_line, rt.end_line)
+    if rt.handler:
+        line += " > " + ascii_sanitize(rt.handler, allow_utf8_payload=False)
+    if rt.intent:
+        line += " | " + telegraphic(rt.intent, max_words=10)
+    return line
+
+
+def format_table_line(tbl: IRTable) -> str:
+    cols = []
+    for f in tbl.fields[:14]:
+        item = "%s %s" % (f.name, f.type_name)
+        if f.constraints:
+            item += " " + " ".join(f.constraints[:3])
+        cols.append(item.strip())
+    if len(tbl.fields) > 14:
+        cols.append("+%d" % (len(tbl.fields) - 14))
+    return "T %s(%s)" % (tbl.name, ", ".join(cols))
+
+
+def format_ui_line(ui: IRUI) -> str:
+    sig = ui.props
+    if ui.state:
+        sig = ("%s; %s" % (sig, ui.state)).strip("; ")
+    line = "UI %s(%s)" % (ui.name, sig)
+    if ui.targets:
+        line += " > " + ",".join(ui.targets[:4])
+    if ui.intent:
+        line += " | " + telegraphic(ui.intent, max_words=10)
+    return line
+
+
+def format_env_line(ev: IREnv) -> str:
+    req = "req" if ev.required else "opt"
+    line = "env %s %s" % (ev.name, req)
+    if ev.purpose:
+        line += " | " + telegraphic(ev.purpose, max_words=10)
+    return line
+
+
+def format_file_header(f: IRFile, include_hot_preview: bool = False) -> str:
+    base = "F %s (%d sym)" % (f.rel_path, len(f.symbols))
+    if include_hot_preview and f.symbols:
+        top = sorted(f.symbols, key=lambda s: (-s.hotness, s.start_line))[:3]
+        base += " [" + ",".join(s.name for s in top) + "]"
+    if f.file_summary:
+        base += " | " + telegraphic(f.file_summary, max_words=12)
+    return base
+
+
+def format_memory_line(item: IRMemoryItem) -> str:
+    return "!%s %s %s" % (item.tag.upper(), item.item_id, ascii_sanitize(item.body, allow_utf8_payload=True))
+
+
+def render_ir(
+    doc: IRDocument,
+    lod: int = 0,
+    max_chars: int = DEFAULT_MAX_CHARS,
+    files_only: bool = False,
+    filter_paths: Optional[Sequence[str]] = None,
+    query: Optional[str] = None,
+    _uncapped_for_bench: bool = False,
+) -> str:
+    """Render an IRDocument into tokenizer-native ASCII MemIR within max_chars UTF-8 bytes.
+
+    LOD 0: Full project overview with 3-tier progressive compression (full -> skeleton+hot -> dir rollup).
+    LOD 1: Scoped query/path neighborhood (+1-hop callers/callees).
+    """
+    cap = max(400, int(max_chars or DEFAULT_MAX_CHARS)) if _uncapped_for_bench else max(400, min(int(max_chars or DEFAULT_MAX_CHARS), HARD_MAX_CHARS))
+    stack_str = ",".join(doc.stack) if doc.stack else "generic"
+    header = "@proj %s | stack:%s | profile:%s" % (
+        ascii_sanitize(doc.project_name, allow_utf8_payload=False) or "project",
+        ascii_sanitize(stack_str, allow_utf8_payload=False),
+        doc.profile or "core",
+    )
+
+    # Filter files if paths or query given
+    all_files = list(doc.files)
+    sym_by_id: Dict[str, IRSymbol] = {}
+    for f in all_files:
+        for s in f.symbols:
+            sym_by_id[s.sym_id] = s
+
+    selected_files = all_files
+    selected_sym_ids: Optional[set] = None
+
+    if filter_paths:
+        norm_filters = [p.replace("\\", "/").strip("/") for p in filter_paths if p and str(p).strip()]
+        if norm_filters:
+            matched = []
+            for f in all_files:
+                rp = f.rel_path.replace("\\", "/")
+                for flt in norm_filters:
+                    if rp == flt or rp.startswith(flt + "/") or flt in rp:
+                        matched.append(f)
+                        break
+            selected_files = matched
+
+    if query and str(query).strip():
+        q = str(query).strip().lower()
+        q_tokens = [t for t in re.split(r"[\s,/]+", q) if t]
+        direct_ids = set()
+        matched_file_paths = set()
+        for f in selected_files:
+            f_hay = (f.rel_path + " " + f.file_summary).lower()
+            if all(t in f_hay for t in q_tokens):
+                matched_file_paths.add(f.rel_path)
+            for s in f.symbols:
+                hay = " ".join([
+                    s.sym_id, s.local_key, s.name, s.summary, s.docstring, s.auto_hint, f.rel_path
+                ]).lower()
+                if q in hay or (q_tokens and all(t in hay for t in q_tokens)):
+                    direct_ids.add(s.sym_id)
+            for rt in f.routes:
+                rhay = ("%s %s %s %s" % (rt.method, rt.path, rt.handler, rt.intent)).lower()
+                if q in rhay or (q_tokens and all(t in rhay for t in q_tokens)):
+                    matched_file_paths.add(f.rel_path)
+            for tb in f.tables:
+                if q in tb.name.lower() or any(q in fld.name.lower() for fld in tb.fields):
+                    matched_file_paths.add(f.rel_path)
+
+        # Expand 1-hop callers & callees around matched symbols (LOD 1 neighborhood)
+        expanded_ids = set(direct_ids)
+        for sid in list(direct_ids):
+            sym = sym_by_id.get(sid)
+            if sym:
+                for c in sym.callers[:4]:
+                    if c in sym_by_id:
+                        expanded_ids.add(c)
+                for c in sym.callees[:4]:
+                    if c in sym_by_id:
+                        expanded_ids.add(c)
+        if expanded_ids or matched_file_paths:
+            selected_sym_ids = expanded_ids
+            next_files = []
+            for f in all_files:
+                if f.rel_path in matched_file_paths or any(s.sym_id in expanded_ids for s in f.symbols):
+                    next_files.append(f)
+            selected_files = next_files
+        else:
+            return "%s\n# no matches for query: %s" % (header, ascii_sanitize(query))
+
+    # Build active memory suffix (always keep !RULE and !BUG compactly)
+    mem_lines = [format_memory_line(m) for m in doc.memory if m.tag in ("RULE", "BUG", "NEXT")]
+    mem_block = "\n".join(mem_lines)
+    mem_bytes = len((("\n" + mem_block) if mem_block else "").encode("utf-8"))
+    if mem_bytes > int(cap * 0.28):
+        # Prioritize RULE and BUG if memory is large
+        mem_lines = [format_memory_line(m) for m in doc.memory if m.tag in ("RULE", "BUG")]
+        mem_block = slice_utf8_bytes("\n".join(mem_lines), int(cap * 0.25), suffix="\n# +more memory")
+        mem_bytes = len((("\n" + mem_block) if mem_block else "").encode("utf-8"))
+
+    # Compact schema/table & env summary lines
+    top_tables = []
+    seen_tbl = set()
+    for f in selected_files:
+        for t in f.tables:
+            if t.name not in seen_tbl:
+                seen_tbl.add(t.name)
+                top_tables.append(format_table_line(t))
+    for t in doc.tables:
+        if t.name not in seen_tbl and not filter_paths and not query:
+            seen_tbl.add(t.name)
+            top_tables.append(format_table_line(t))
+
+    top_uis = []
+    seen_ui = set()
+    for f in selected_files:
+        for u in f.uis:
+            if u.name not in seen_ui:
+                seen_ui.add(u.name)
+                top_uis.append(format_ui_line(u))
+
+    top_envs = []
+    seen_env = set()
+    for f in selected_files:
+        for ev in f.envs:
+            if ev.name not in seen_env:
+                seen_env.add(ev.name)
+                top_envs.append(format_env_line(ev))
+
+    footer_bits = []
+    total_syms = sum(len(f.symbols) for f in selected_files)
+    cs = doc.cache_stats or {}
+    if cs:
+        footer_bits.append(
+            "cache:%dfresh,%dstale,%ddoc" % (cs.get("fresh", 0), cs.get("stale", 0), cs.get("doc", 0))
+        )
+    if doc.extra_docs_count and not filter_paths and not query:
+        footer_bits.append("+%d docs/cfg" % doc.extra_docs_count)
+    meta_comment = "# %d files %d sym" % (len(selected_files), total_syms)
+    if footer_bits:
+        meta_comment += " | " + " | ".join(footer_bits)
+
+    reserve_footer = len(meta_comment.encode("utf-8")) + mem_bytes + 120
+    body_budget = max(250, cap - len(header.encode("utf-8")) - reserve_footer)
+
+    # Helper to render full expanded files
+    def _build_full_lines() -> List[str]:
+        out: List[str] = []
+        for f in selected_files:
+            out.append(format_file_header(f, include_hot_preview=files_only))
+            if not files_only:
+                syms = f.symbols
+                if selected_sym_ids is not None:
+                    scoped = [s for s in syms if s.sym_id in selected_sym_ids]
+                    if scoped:
+                        syms = scoped
+                for s in syms:
+                    out.append(format_symbol_line(s))
+                for rt in f.routes:
+                    out.append(format_route_line(rt))
+        for tl in top_tables[:12]:
+            out.append(tl)
+        for ul in top_uis[:8]:
+            out.append(ul)
+        for el in top_envs[:8]:
+            out.append(el)
+        return out
+
+    # Tier 1 of progressive compression: full output fits budget
+    full_lines = _build_full_lines()
+    full_body = "\n".join(full_lines)
+    if len(full_body.encode("utf-8")) <= body_budget:
+        parts = [header, meta_comment, full_body]
+        if mem_block:
+            parts.append(mem_block)
+        return slice_utf8_bytes("\n".join(p for p in parts if p), cap)
+
+    # Tier 2 of progressive compression: file skeleton fits <= 55% of budget -> keep all files + hottest symbols
+    skeleton_lines = [format_file_header(f, include_hot_preview=files_only) for f in selected_files]
+    skel_bytes = len("\n".join(skeleton_lines).encode("utf-8"))
+    if not files_only and skel_bytes <= int(body_budget * 0.58):
+        rem = body_budget - skel_bytes - 90
+        # Rank symbols globally by query relevance + hotness
+        ranked_syms: List[Tuple[int, int, str, IRSymbol]] = []
+        for f in selected_files:
+            for s in f.symbols:
+                qboost = 100 if (selected_sym_ids and s.sym_id in selected_sym_ids) else 0
+                ranked_syms.append((-(qboost + s.hotness), s.start_line, f.rel_path, s))
+        ranked_syms.sort(key=lambda x: (x[0], x[2], x[1]))
+
+        picked_by_file: Dict[str, List[IRSymbol]] = {}
+        used = 0
+        omitted = 0
+        for _, _, rp, sym in ranked_syms:
+            ln = format_symbol_line(sym)
+            need = len(ln.encode("utf-8")) + 1
+            if used + need <= rem:
+                picked_by_file.setdefault(rp, []).append(sym)
+                used += need
+            else:
+                omitted += 1
+
+        out_lines: List[str] = []
+        for f in selected_files:
+            out_lines.append(format_file_header(f))
+            for s in sorted(picked_by_file.get(f.rel_path, []), key=lambda x: x.start_line):
+                out_lines.append(format_symbol_line(s))
+            if used + 80 <= rem:
+                for rt in f.routes[:3]:
+                    rln = format_route_line(rt)
+                    if used + len(rln.encode("utf-8")) + 1 <= rem:
+                        out_lines.append(rln)
+                        used += len(rln.encode("utf-8")) + 1
+        # Append compact tables if space left
+        for tl in top_tables[:6]:
+            if used + len(tl.encode("utf-8")) + 1 <= rem:
+                out_lines.append(tl)
+                used += len(tl.encode("utf-8")) + 1
+        if omitted > 0:
+            out_lines.append("# +%d symbols omitted; narrow with paths=[...] or target='<query>'" % omitted)
+        parts = [header, meta_comment, "\n".join(out_lines)]
+        if mem_block:
+            parts.append(mem_block)
+        return slice_utf8_bytes("\n".join(p for p in parts if p), cap)
+
+    # Tier 3 of progressive compression (200-500+ files): directory rollup + expand hottest files/symbols
+    dir_groups: Dict[str, List[IRFile]] = {}
+    for f in selected_files:
+        parts_p = f.rel_path.replace("\\", "/").split("/")
+        dkey = "/".join(parts_p[:2]) if len(parts_p) > 2 else (parts_p[0] if len(parts_p) > 1 else ".")
+        dir_groups.setdefault(dkey, []).append(f)
+
+    dir_ranked = sorted(
+        dir_groups.items(),
+        key=lambda kv: (-sum(x.hotness for x in kv[1]) - len(kv[1]), kv[0]),
+    )
+    dir_lines = [
+        "D %s/ (%d files, %d sym)" % (dk, len(flist), sum(len(x.symbols) for x in flist))
+        for dk, flist in dir_ranked
+    ]
+    out_lines = []
+    used = 0
+    # Reserve up to 35% of body_budget for directory rollup overview
+    dir_cap = int(body_budget * 0.35)
+    dirs_omitted = 0
+    for dl in dir_lines:
+        need = len(dl.encode("utf-8")) + 1
+        if used + need <= dir_cap:
+            out_lines.append(dl)
+            used += need
+        else:
+            dirs_omitted += 1
+    if dirs_omitted > 0:
+        ln = "# +%d dirs omitted" % dirs_omitted
+        out_lines.append(ln)
+        used += len(ln.encode("utf-8")) + 1
+
+    # Spend remaining budget expanding the hottest files + top symbols
+    hot_files = sorted(selected_files, key=lambda f: (-f.hotness, -len(f.symbols), f.rel_path))
+    files_shown = 0
+    for f in hot_files:
+        fh = format_file_header(f, include_hot_preview=files_only)
+        need = len(fh.encode("utf-8")) + 1
+        if used + need > body_budget - 90:
+            break
+        out_lines.append(fh)
+        used += need
+        files_shown += 1
+        if not files_only:
+            hot_syms = sorted(f.symbols, key=lambda s: (-s.hotness, s.start_line))[:4]
+            for s in hot_syms:
+                sl = format_symbol_line(s)
+                sneed = len(sl.encode("utf-8")) + 1
+                if used + sneed <= body_budget - 90:
+                    out_lines.append(sl)
+                    used += sneed
+                else:
+                    break
+
+    omitted_files = max(0, len(selected_files) - files_shown)
+    if omitted_files > 0:
+        out_lines.append("# +%d files omitted; narrow with paths=[...] or target='<query>'" % omitted_files)
+
+    parts = [header, meta_comment, "\n".join(out_lines)]
+    if mem_block:
+        parts.append(mem_block)
+    return slice_utf8_bytes("\n".join(p for p in parts if p), cap)
+
+
+def render_unicode_tree(doc: IRDocument, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Benchmark reference renderer with IDENTICAL semantic facts using Unicode box-drawing chars (├─ └─ ← →)."""
+    lines = ["📦 Project: %s | stack: %s | profile: %s" % (doc.project_name, ", ".join(doc.stack) or "generic", doc.profile or "core")]
+    for fi, f in enumerate(doc.files):
+        fconn = "└── " if fi == len(doc.files) - 1 else "├── "
+        fpre = "    " if fi == len(doc.files) - 1 else "│   "
+        fdesc = (" — " + f.file_summary) if f.file_summary else ""
+        lines.append("%s%s (%d sym)%s" % (fconn, f.rel_path, len(f.symbols), fdesc))
+        for si, s in enumerate(f.symbols):
+            sconn = "└── " if si == len(f.symbols) - 1 else "├── "
+            args = ascii_sanitize(s.args, allow_utf8_payload=False)
+            if len(args) > 48:
+                args = args[:45] + "..."
+            sig = "(%s)" % args if s.kind == "fn" else (("(%s)" % s.bases) if s.bases else "")
+            cin = (" ← " + ", ".join(s.callers[:3])) if s.callers else ""
+            cout = (" → " + ", ".join(s.callees[:3])) if s.callees else ""
+            desc = s.summary or s.docstring or s.auto_hint
+            sdesc = (" | " + desc) if desc else ""
+            lines.append("%s%s[%s]%s L%d-%d%s%s%s" % (fpre, sconn, s.sym_id, sig, s.start_line, s.end_line, cin, cout, sdesc))
+    return slice_utf8_bytes("\n".join(lines), max_chars, suffix="\n… [truncated]")
+
+
+def compute_delta(old_ir: str, new_ir: str, base_id: str = "prev", max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Compute LOD 2 pure MemIR delta (~ / + / -) between two snapshots."""
+    def _index_lines(txt: str) -> Dict[str, str]:
+        indexed: Dict[str, str] = {}
+        for raw in (txt or "").splitlines():
+            ln = raw.rstrip()
+            if not ln or ln.startswith("#") or ln.startswith("@"):
+                continue
+            s = ln.strip()
+            parts = s.split()
+            if len(parts) >= 2 and parts[0] in ("F", "fn", "cls", "route", "T", "UI", "env", "D"):
+                if parts[0] == "route" and len(parts) >= 3:
+                    key = "route %s %s" % (parts[1], parts[2])
+                elif parts[0] in ("fn", "cls", "T", "UI"):
+                    key = parts[0] + " " + parts[1].split("(")[0]
+                else:
+                    key = parts[0] + " " + parts[1]
+            elif parts and parts[0].startswith("!") and len(parts) >= 2:
+                key = parts[0] + " " + parts[1]
+            else:
+                key = s
+            indexed[key] = ln
+        return indexed
+
+    old_map = _index_lines(old_ir)
+    new_map = _index_lines(new_ir)
+
+    out = ["@delta base:%s" % ascii_sanitize(base_id, allow_utf8_payload=False)]
+    changes = 0
+    for k, new_ln in new_map.items():
+        if k not in old_map:
+            out.append("+ " + new_ln.strip())
+            changes += 1
+        elif old_map[k] != new_ln:
+            out.append("~ %s | %s" % (k, new_ln.strip()))
+            changes += 1
+    for k, old_ln in old_map.items():
+        if k not in new_map:
+            out.append("- " + old_ln.strip())
+            changes += 1
+    if changes == 0:
+        out.append("# no changes")
+    return slice_utf8_bytes("\n".join(out), max_chars)
+
+
+# ---------------------------------------------------------------------------
+# Parser (MemIR ASCII text -> IRDocument for TranslatorAdapter compilation)
+# ---------------------------------------------------------------------------
+_RE_PROJ = re.compile(r"^@proj\s+(\S+)(?:\s*\|\s*stack:([^\s|]+))?(?:\s*\|\s*profile:(\S+))?")
+_RE_FILE = re.compile(r"^F\s+(\S+)(?:\s+\((\d+)\s+sym\))?(?:\s*\|\s*(.*))?$")
+_RE_ROUTE = re.compile(
+    r"^\s*route\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\s+(\S+)"
+    r"(?:\s+L(\d+)-(\d+))?(?:\s*>\s*([^|]+?))?(?:\s*\|\s*(.*))?$",
+    re.I,
+)
+_RE_TABLE = re.compile(r"^T\s+([A-Za-z_]\w*)\((.*)\)\s*$")
+_RE_UI = re.compile(r"^UI\s+([A-Za-z_]\w*)\(([^)]*)\)(?:\s*>\s*([^|]+?))?(?:\s*\|\s*(.*))?$")
+_RE_ENV = re.compile(r"^env\s+([A-Za-z_]\w*)\s+(req|opt)(?:\s*\|\s*(.*))?$")
+_RE_MEM = re.compile(r"^!(RULE|DECISION|DONE|BUG|NEXT)\s+(\S+)\s+(.*)$")
+_RE_DELTA = re.compile(r"^([~+-])\s+(.*)$")
+_RE_FN = re.compile(
+    r"^\s*fn\s+([^\s(]+)\(([^)]*)\)\s+L(\d+)-(\d+)(?:\s*<\s*([^>|]+?))?(?:\s*>\s*([^|]+?))?(?:\s*\|\s*(.*))?$"
+)
+
+
+def parse_ir(text: str) -> IRDocument:
+    """Parse ASCII MemIR text into a structured IRDocument (used by TranslatorAdapters & tests)."""
+    doc = IRDocument()
+    cur_file: Optional[IRFile] = None
+
+    for raw in (text or "").splitlines():
+        line = raw.rstrip()
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        m = _RE_PROJ.match(line)
+        if m:
+            doc.project_name = m.group(1)
+            if m.group(2):
+                doc.stack = [x.strip() for x in m.group(2).split(",") if x.strip()]
+            if m.group(3):
+                doc.profile = m.group(3)
+            continue
+
+        m = _RE_FILE.match(line)
+        if m:
+            rp = m.group(1)
+            cur_file = IRFile(
+                rel_path=rp,
+                mod_key=rp.rsplit("/", 1)[-1].rsplit(".", 1)[0],
+                lang="",
+                file_sha1="",
+                line_count=0,
+                file_summary=(m.group(3) or "").strip(),
+            )
+            doc.files.append(cur_file)
+            continue
+
+        m = _RE_FN.match(line)
+        if m:
+            sym_id = m.group(1)
+            local = sym_id.split(":", 1)[1] if ":" in sym_id else sym_id
+            cls_n, fn_n = (local.split(".", 1) if "." in local else (None, local))
+            sym = IRSymbol(
+                sym_id=sym_id,
+                local_key=local,
+                kind="fn",
+                name=fn_n,
+                cls_name=cls_n,
+                rel_path=cur_file.rel_path if cur_file else "",
+                start_line=int(m.group(3)),
+                end_line=int(m.group(4)),
+                args=(m.group(2) or "").strip(),
+                callers=[x.strip() for x in (m.group(5) or "").split(",") if x.strip()],
+                callees=[x.strip() for x in (m.group(6) or "").split(",") if x.strip()],
+                summary=(m.group(7) or "").strip(),
+            )
+            if cur_file is not None:
+                cur_file.symbols.append(sym)
+            continue
+
+        m = _RE_ROUTE.match(line)
+        if m:
+            rt = IRRoute(
+                method=m.group(1).upper(),
+                path=m.group(2),
+                rel_path=cur_file.rel_path if cur_file else "",
+                start_line=int(m.group(3) or 0),
+                end_line=int(m.group(4) or 0),
+                handler=(m.group(5) or "").strip(),
+                intent=(m.group(6) or "").strip(),
+            )
+            doc.routes.append(rt)
+            if cur_file is not None:
+                cur_file.routes.append(rt)
+            continue
+
+        m = _RE_TABLE.match(line)
+        if m:
+            tname = m.group(1)
+            fields_raw = [c.strip() for c in m.group(2).split(",") if c.strip()]
+            fields: List[IRTableField] = []
+            for fr in fields_raw:
+                if fr.startswith("+"):
+                    continue
+                toks = fr.split()
+                if len(toks) >= 2:
+                    fields.append(IRTableField(name=toks[0], type_name=toks[1], constraints=toks[2:]))
+                elif len(toks) == 1:
+                    fields.append(IRTableField(name=toks[0], type_name="str"))
+            tbl = IRTable(name=tname, fields=fields, rel_path=cur_file.rel_path if cur_file else "")
+            doc.tables.append(tbl)
+            if cur_file is not None:
+                cur_file.tables.append(tbl)
+            continue
+
+        m = _RE_UI.match(line)
+        if m:
+            sig = m.group(2)
+            props, state = (sig.split(";", 1) if ";" in sig else (sig, ""))
+            ui = IRUI(
+                name=m.group(1),
+                props=props.strip(),
+                state=state.strip(),
+                targets=[x.strip() for x in (m.group(3) or "").split(",") if x.strip()],
+                intent=(m.group(4) or "").strip(),
+                rel_path=cur_file.rel_path if cur_file else "",
+            )
+            doc.uis.append(ui)
+            continue
+
+        m = _RE_ENV.match(line)
+        if m:
+            doc.envs.append(IREnv(name=m.group(1), required=(m.group(2) == "req"), purpose=(m.group(3) or "").strip()))
+            continue
+
+        m = _RE_MEM.match(line)
+        if m:
+            doc.memory.append(IRMemoryItem(tag=m.group(1), item_id=m.group(2), body=m.group(3).strip()))
+            continue
+
+        m = _RE_DELTA.match(line)
+        if m:
+            op = m.group(1)
+            rest = m.group(2).strip()
+            target = rest.split()[0] if rest else ""
+            doc.deltas.append(IRDeltaItem(op=op, target=target, text=rest))
+            continue
+
+    return doc

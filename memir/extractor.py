@@ -1,0 +1,828 @@
+"""Tier-1 zero-dependency multi-language static extractor with thread-safe RAM mtime cache.
+
+Supports:
+- Python (.py): real ast.parse (classes, methods, functions, spans, calls, docstrings, routes, models, envs)
+- JS / TS / MJS / CJS / JSX / TSX: lexical + brace-span extractor (classes, functions, routes, interfaces, UI, envs)
+- SQL (.sql) & Prisma (.prisma): table/model schema extraction -> T lines
+- OpenAPI (.yaml/.yml/.json): path/method extraction -> route lines
+- Luau / Lua (.luau, .lua): module/function/method + call + require extraction
+- Go / Rust / C / C++ / C# / Java (.go, .rs, .c, .h, .cpp, .hpp, .cs, .java)
+"""
+from __future__ import annotations
+
+import ast
+import hashlib
+import json
+import os
+import re
+import subprocess
+import threading
+from dataclasses import dataclass, field
+from typing import Dict, List, Optional, Tuple
+
+from .syntax import (
+    IREnv,
+    IRFile,
+    IRRoute,
+    IRSymbol,
+    IRTable,
+    IRTableField,
+    IRUI,
+    telegraphic,
+)
+
+SKIP_DIRS = {
+    ".git", ".hg", ".svn", ".memir", ".codemode", "__pycache__", ".pytest_cache",
+    ".mypy_cache", ".ruff_cache", "node_modules", ".venv", "venv", "env",
+    "dist", "build", "target", ".next", ".nuxt", ".turbo", ".cache", "coverage",
+    "_audit_snapshot", "graphify-out",
+}
+
+CODE_EXT_LANG = {
+    ".py": "python",
+    ".js": "js", ".mjs": "js", ".cjs": "js", ".jsx": "jsx",
+    ".ts": "ts", ".tsx": "tsx",
+    ".luau": "luau", ".lua": "lua",
+    ".go": "go",
+    ".rs": "rust",
+    ".c": "c", ".h": "c", ".cpp": "cpp", ".hpp": "cpp",
+    ".cs": "csharp", ".java": "java",
+    ".sql": "sql", ".prisma": "prisma",
+    ".gd": "gdscript",
+    ".sh": "shell", ".ps1": "powershell",
+}
+
+DOC_CFG_EXTS = {".md", ".txt", ".json", ".yaml", ".yml", ".toml", ".ini", ".cfg"}
+LOCKFILE_NAMES = {
+    "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "poetry.lock",
+    "cargo.lock", "uv.lock", "composer.lock", "gemfile.lock",
+}
+MAX_FILE_BYTES = 512 * 1024
+
+_PARSE_CACHE: Dict[str, Tuple[int, int, IRFile]] = {}
+_CACHE_LOCK = threading.Lock()
+
+
+def clear_parse_cache() -> None:
+    with _CACHE_LOCK:
+        _PARSE_CACHE.clear()
+
+
+def _sha1_lines(lines: List[str]) -> str:
+    norm = "\n".join(ln.rstrip() for ln in lines).strip()
+    return hashlib.sha1(norm.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def _sha1_text(text: str) -> str:
+    return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
+
+
+def discover_files(root: str) -> Tuple[List[str], int]:
+    """Return (sorted list of relative code/schema paths, extra_docs_configs_count) respecting .gitignore."""
+    root_abs = os.path.abspath(root)
+    rel_candidates: List[str] = []
+    used_git = False
+
+    if os.path.exists(os.path.join(root_abs, ".git")):
+        try:
+            proc = subprocess.run(
+                ["git", "-c", "core.fsmonitor=false", "ls-files", "-co", "--exclude-standard", "-z"],
+                cwd=root_abs,
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=8,
+            )
+            if proc.returncode == 0:
+                used_git = True
+                for chunk in proc.stdout.split(b"\x00"):
+                    if not chunk:
+                        continue
+                    rel = chunk.decode("utf-8", "replace").replace("\\", "/")
+                    parts = rel.split("/")
+                    if any(p in SKIP_DIRS for p in parts[:-1]):
+                        continue
+                    rel_candidates.append(rel)
+        except Exception:
+            used_git = False
+
+    if not used_git:
+        for dirpath, dirnames, filenames in os.walk(root_abs):
+            dirnames[:] = sorted(d for d in dirnames if d not in SKIP_DIRS and not d.startswith("."))
+            for fn in sorted(filenames):
+                full = os.path.join(dirpath, fn)
+                rel = os.path.relpath(full, root_abs).replace("\\", "/")
+                rel_candidates.append(rel)
+
+    code_files: List[str] = []
+    extra_docs = 0
+
+    for rel in sorted(set(rel_candidates)):
+        base = os.path.basename(rel).lower()
+        if base in LOCKFILE_NAMES or base.endswith(".min.js") or base.endswith(".min.css") or base.endswith(".meta.json"):
+            continue
+        full = os.path.join(root_abs, rel)
+        try:
+            st = os.stat(full)
+        except OSError:
+            continue
+        if st.st_size > MAX_FILE_BYTES or st.st_size == 0:
+            continue
+        _, ext = os.path.splitext(base)
+        if ext in CODE_EXT_LANG:
+            code_files.append(rel)
+        elif ext in (".yaml", ".yml", ".json") and ("openapi" in base or "swagger" in base):
+            code_files.append(rel)
+        elif ext in DOC_CFG_EXTS:
+            extra_docs += 1
+
+    return code_files, extra_docs
+
+
+# ---------------------------------------------------------------------------
+# Python AST Extractor
+# ---------------------------------------------------------------------------
+_PY_ENV_RE = re.compile(r"""os\.(?:environ\.get|getenv)\(\s*["']([A-Z][A-Z0-9_]{1,})["']|os\.environ\[\s*["']([A-Z][A-Z0-9_]{1,})["']\s*\]""")
+_PY_HTTP_DECORATOR_RE = re.compile(r"^(get|post|put|patch|delete|head|options|route)$", re.I)
+_PY_PATH_LIT_RE = re.compile(r"""["'](/[A-Za-z0-9_/{}:.-]+)["']""")
+
+
+def _py_dotted_name(node: ast.AST) -> str:
+    if isinstance(node, ast.Name):
+        return node.id
+    if isinstance(node, ast.Attribute):
+        base = _py_dotted_name(node.value)
+        return (base + "." + node.attr) if base else node.attr
+    return ""
+
+
+def _py_format_args(args: ast.arguments) -> str:
+    out: List[str] = []
+    for a in getattr(args, "posonlyargs", []):
+        out.append(a.arg)
+    for a in args.args:
+        if a.arg not in ("self", "cls"):
+            out.append(a.arg)
+    if args.vararg:
+        out.append("*" + args.vararg.arg)
+    for a in args.kwonlyargs:
+        out.append(a.arg)
+    if args.kwarg:
+        out.append("**" + args.kwarg.arg)
+    return ",".join(out[:6]) + (",..." if len(out) > 6 else "")
+
+
+def _py_extract_calls(node: ast.AST) -> List[str]:
+    calls: List[str] = []
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            dn = _py_dotted_name(sub.func)
+            if dn:
+                calls.append(dn)
+    return calls
+
+
+def _py_auto_hint(node: ast.AST, name: str) -> str:
+    """Zero-token telegraphic fallback hint from AST cues."""
+    cues: List[str] = []
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Raise):
+            cues.append("validates/raises")
+            break
+    for sub in ast.walk(node):
+        if isinstance(sub, ast.Call):
+            dn = _py_dotted_name(sub.func)
+            low = dn.lower()
+            if any(k in low for k in ("open", "write_text", "replace", "json.dump")):
+                cues.append("writes file")
+            elif any(k in low for k in ("read_text", "json.load")):
+                cues.append("reads file")
+            elif any(k in low for k in ("urlopen", "request", "http")):
+                cues.append("http call")
+            elif any(k in low for k in ("subprocess", "popen")):
+                cues.append("runs subprocess")
+    uniq = list(dict.fromkeys(cues))[:2]
+    if uniq:
+        return ", ".join(uniq)
+    # Turn snake_case name into short readable phrase if descriptive
+    parts = [p for p in name.lstrip("_").split("_") if p]
+    return " ".join(parts[:4]) if len(parts) >= 2 else ""
+
+
+def _extract_python(rel_path: str, text: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(
+        rel_path=rel_path,
+        mod_key="",
+        lang="python",
+        file_sha1=_sha1_text(text),
+        line_count=len(lines),
+    )
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return _extract_generic_lexical(rel_path, text, "python")
+
+    mod_doc = ast.get_docstring(tree) or ""
+    if mod_doc:
+        irf.file_summary = telegraphic(mod_doc, max_words=12)
+
+    # Imports
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                irf.imports.append(alias.name)
+        elif isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            for alias in node.names:
+                irf.imports.append((mod + "." + alias.name).strip("."))
+
+    # Env vars
+    seen_env = set()
+    for m in _PY_ENV_RE.finditer(text):
+        v = m.group(1) or m.group(2)
+        if v and v not in seen_env:
+            seen_env.add(v)
+            irf.envs.append(IREnv(name=v, required=bool(m.group(2)), rel_path=rel_path))
+
+    # Top-level classes and functions
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            start = node.lineno
+            end = getattr(node, "end_lineno", start)
+            cdoc = ast.get_docstring(node) or ""
+            bases = ",".join(_py_dotted_name(b) for b in node.bases if _py_dotted_name(b))
+            body_lines = lines[start - 1:end]
+
+            # Extract typed dataclass / model fields as T record
+            ann_fields: List[IRTableField] = []
+            is_model = any(
+                "dataclass" in _py_dotted_name(d).lower() for d in node.decorator_list
+            ) or any(
+                k in bases.lower() for k in ("basemodel", "model", "typeddict", "namedtuple")
+            )
+            for item in node.body:
+                if isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                    tstr = ast.unparse(item.annotation) if hasattr(ast, "unparse") else "any"
+                    tstr = re.sub(r"\s+", "", tstr)[:24]
+                    ann_fields.append(IRTableField(name=item.target.id, type_name=tstr))
+            if is_model and ann_fields:
+                irf.tables.append(IRTable(name=node.name, fields=ann_fields, rel_path=rel_path))
+
+            methods = [n for n in node.body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))]
+            if not methods:
+                irf.symbols.append(IRSymbol(
+                    sym_id="",
+                    local_key=node.name,
+                    kind="cls",
+                    name=node.name,
+                    cls_name=None,
+                    rel_path=rel_path,
+                    start_line=start,
+                    end_line=end,
+                    bases=bases,
+                    docstring=telegraphic(cdoc, max_words=12),
+                    body_sha1=_sha1_lines(body_lines),
+                ))
+            for fn in methods:
+                fstart = fn.lineno
+                fend = getattr(fn, "end_lineno", fstart)
+                fdoc = ast.get_docstring(fn) or ""
+                fcalls = _py_extract_calls(fn)
+                local_k = "%s.%s" % (node.name, fn.name)
+                sym = IRSymbol(
+                    sym_id="",
+                    local_key=local_k,
+                    kind="fn",
+                    name=fn.name,
+                    cls_name=node.name,
+                    rel_path=rel_path,
+                    start_line=fstart,
+                    end_line=fend,
+                    args=_py_format_args(fn.args),
+                    docstring=telegraphic(fdoc, max_words=12),
+                    auto_hint="" if fdoc else _py_auto_hint(fn, fn.name),
+                    body_sha1=_sha1_lines(lines[fstart - 1:fend]),
+                    raw_calls=fcalls,
+                )
+                irf.symbols.append(sym)
+                _py_extract_routes_from_fn(fn, local_k, rel_path, lines, irf)
+
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fstart = node.lineno
+            fend = getattr(node, "end_lineno", fstart)
+            fdoc = ast.get_docstring(node) or ""
+            fcalls = _py_extract_calls(node)
+            sym = IRSymbol(
+                sym_id="",
+                local_key=node.name,
+                kind="fn",
+                name=node.name,
+                cls_name=None,
+                rel_path=rel_path,
+                start_line=fstart,
+                end_line=fend,
+                args=_py_format_args(node.args),
+                docstring=telegraphic(fdoc, max_words=12),
+                auto_hint="" if fdoc else _py_auto_hint(node, node.name),
+                body_sha1=_sha1_lines(lines[fstart - 1:fend]),
+                raw_calls=fcalls,
+            )
+            irf.symbols.append(sym)
+            _py_extract_routes_from_fn(node, node.name, rel_path, lines, irf)
+
+    return irf
+
+
+def _py_extract_routes_from_fn(fn: ast.AST, handler_key: str, rel_path: str, lines: List[str], irf: IRFile) -> None:
+    fstart = fn.lineno
+    fend = getattr(fn, "end_lineno", fstart)
+    # 1. Decorator routes (@app.get("/tasks"))
+    for dec in getattr(fn, "decorator_list", []):
+        if isinstance(dec, ast.Call):
+            dn = _py_dotted_name(dec.func)
+            tail = dn.rsplit(".", 1)[-1]
+            if _PY_HTTP_DECORATOR_RE.match(tail) and dec.args:
+                if isinstance(dec.args[0], ast.Constant) and isinstance(dec.args[0].value, str):
+                    meth = "GET" if tail.lower() == "route" else tail.upper()
+                    irf.routes.append(IRRoute(
+                        method=meth,
+                        path=dec.args[0].value,
+                        rel_path=rel_path,
+                        start_line=fstart,
+                        end_line=fend,
+                        handler=handler_key,
+                    ))
+    # 2. BaseHTTPRequestHandler do_GET / do_POST / do_PATCH / do_DELETE
+    fname = getattr(fn, "name", "")
+    if fname.startswith("do_") and fname[3:] in ("GET", "POST", "PUT", "PATCH", "DELETE"):
+        meth = fname[3:]
+        body_txt = "\n".join(lines[fstart - 1:fend])
+        seen_paths = set()
+        for pm in _PY_PATH_LIT_RE.finditer(body_txt):
+            p = pm.group(1)
+            if p not in seen_paths and not p.startswith("/127.") and len(p) > 1:
+                seen_paths.add(p)
+                irf.routes.append(IRRoute(
+                    method=meth,
+                    path=p,
+                    rel_path=rel_path,
+                    start_line=fstart,
+                    end_line=fend,
+                    handler=handler_key,
+                ))
+
+
+# ---------------------------------------------------------------------------
+# Lexical Multi-Language Extractors (JS/TS, Luau/Lua, SQL/Prisma, OpenAPI, C-like)
+# ---------------------------------------------------------------------------
+_CALL_TOKEN_RE = re.compile(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(")
+_JS_IMPORT_RE = re.compile(r"""(?:import\s+.*?from\s+["']([^"']+)["']|require\(\s*["']([^"']+)["']\s*\))""")
+_JS_ENV_RE = re.compile(r"\bprocess\.env\.([A-Z][A-Z0-9_]+)\b")
+_JS_CLASS_RE = re.compile(r"^\s*(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_]\w*)(?:\s+extends\s+([A-Za-z_]\w*))?")
+_JS_FUNC_RE = re.compile(
+    r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s+([A-Za-z_]\w*)\s*\(([^)]*)\)"
+)
+_JS_ARROW_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:const|let|var)\s+([A-Za-z_]\w*)\s*=\s*(?:async\s+)?\(([^)]*)\)\s*=>"
+)
+_JS_METHOD_RE = re.compile(
+    r"^\s{2,}(?:static\s+)?(?:async\s+)?(#?[A-Za-z_]\w*)\s*\(([^)]*)\)\s*\{"
+)
+_JS_IFACE_RE = re.compile(r"^\s*(?:export\s+)?interface\s+([A-Za-z_]\w*)\s*\{")
+_JS_ROUTE_RE = re.compile(
+    r"""(?:\.(get|post|put|patch|delete)\(\s*["'](/[^"']+)["']|method\s*===\s*["'](GET|POST|PUT|PATCH|DELETE)["'].*?["'](/[^"']+)["'])""",
+    re.I,
+)
+_JS_KEYWORDS = {"if", "for", "while", "switch", "catch", "function", "return", "new", "typeof", "class"}
+
+_LUA_FUNC_RE = re.compile(
+    r"^\s*(?:local\s+)?function\s+([A-Za-z_]\w*(?:[.:][A-Za-z_]\w*)?)\s*\(([^)]*)\)"
+)
+_LUA_REQ_RE = re.compile(r"""require\(\s*([^)]+)\)""")
+
+_CLIKE_FUNC_RE = re.compile(
+    r"^\s*(?:pub\s+|public\s+|private\s+|protected\s+|static\s+|async\s+|export\s+)*"
+    r"(?:func\s+(?:\([^)]+\)\s*)?|fn\s+|(?:[A-Za-z_][\w<>:*&\[\]]*\s+))([A-Za-z_]\w*)\s*\(([^)]*)\)\s*(?:->\s*[\w<>:,\s]+\s*)?\{"
+)
+
+
+def _leading_doc_comment(lines: List[str], idx: int, lang: str = "") -> str:
+    """Scan up to 4 lines immediately above idx for doc comments (language-aware)."""
+    collected: List[str] = []
+    j = idx - 1
+    if lang in ("python", "shell", "powershell", "gdscript"):
+        prefixes = ("#",)
+    elif lang in ("luau", "lua"):
+        prefixes = ("--", "---")
+    else:
+        prefixes = ("//", "///", "/**", "/*", "*")
+    while j >= max(0, idx - 5):
+        s = lines[j].strip()
+        if not s:
+            if collected:
+                break
+            j -= 1
+            continue
+        if s.startswith(prefixes):
+            cleaned = re.sub(r"^[/#*\-\s]+", "", s).rstrip("*/ ").strip()
+            if cleaned and not cleaned.startswith("@"):
+                collected.append(cleaned)
+            j -= 1
+        else:
+            break
+    collected.reverse()
+    return telegraphic(" ".join(collected), max_words=12)
+
+
+def _find_brace_end(lines: List[str], start_idx: int) -> int:
+    depth = 0
+    opened = False
+    for j in range(start_idx, len(lines)):
+        ln = lines[j]
+        scan_from = 0
+        if j == start_idx:
+            # Skip destructured parameter braces like `fn({ a, b }) {` by starting after `)` or `=>`
+            rp = ln.rfind(")")
+            if rp != -1:
+                scan_from = rp + 1
+        for ch in ln[scan_from:]:
+            if ch == "{":
+                depth += 1
+                opened = True
+            elif ch == "}":
+                depth -= 1
+                if opened and depth <= 0:
+                    return j + 1
+    return min(len(lines), start_idx + 40)
+
+
+def _extract_calls_from_lines(body_lines: List[str]) -> List[str]:
+    calls: List[str] = []
+    for ln in body_lines:
+        s = ln.strip()
+        if s.startswith(("//", "--", "#", "/*", "*")):
+            continue
+        for m in _CALL_TOKEN_RE.finditer(ln):
+            tok = m.group(1)
+            head = tok.split(".")[0]
+            if head not in _JS_KEYWORDS:
+                calls.append(tok)
+    return calls
+
+
+def _extract_js_ts(rel_path: str, text: str, lang: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(rel_path=rel_path, mod_key="", lang=lang, file_sha1=_sha1_text(text), line_count=len(lines))
+
+    # Top comment as file summary
+    if lines and lines[0].lstrip().startswith(("//", "/*")):
+        irf.file_summary = _leading_doc_comment(lines, min(3, len(lines)), lang=lang)
+
+    for m in _JS_IMPORT_RE.finditer(text):
+        imp = m.group(1) or m.group(2)
+        if imp:
+            irf.imports.append(imp)
+    seen_env = set()
+    for m in _JS_ENV_RE.finditer(text):
+        v = m.group(1)
+        if v not in seen_env:
+            seen_env.add(v)
+            irf.envs.append(IREnv(name=v, required=False, rel_path=rel_path))
+
+    cur_class: Optional[str] = None
+    cur_class_end = -1
+
+    for idx, ln in enumerate(lines):
+        lineno = idx + 1
+        if cur_class and lineno > cur_class_end:
+            cur_class = None
+
+        # Route detection (Express or node:http)
+        rm = _JS_ROUTE_RE.search(ln)
+        if rm:
+            meth = (rm.group(1) or rm.group(3) or "GET").upper()
+            rpath = rm.group(2) or rm.group(4) or "/"
+            irf.routes.append(IRRoute(method=meth, path=rpath, rel_path=rel_path, start_line=lineno, end_line=lineno))
+
+        # TypeScript interface -> T
+        im = _JS_IFACE_RE.match(ln)
+        if im:
+            iname = im.group(1)
+            iend = _find_brace_end(lines, idx)
+            flds: List[IRTableField] = []
+            for fln in lines[idx + 1:iend - 1]:
+                fm = re.match(r"^\s*([A-Za-z_]\w*)\??\s*:\s*([^;,]+)", fln)
+                if fm:
+                    flds.append(IRTableField(name=fm.group(1), type_name=fm.group(2).strip()[:24]))
+            if flds:
+                irf.tables.append(IRTable(name=iname, fields=flds, rel_path=rel_path))
+            continue
+
+        cm = _JS_CLASS_RE.match(ln)
+        if cm:
+            cur_class = cm.group(1)
+            cur_class_end = _find_brace_end(lines, idx)
+            continue
+
+        fm = _JS_FUNC_RE.match(ln) or _JS_ARROW_RE.match(ln)
+        if fm and not cur_class:
+            fname = fm.group(1)
+            fargs = fm.group(2).strip()
+            fend = _find_brace_end(lines, idx)
+            body = lines[idx:fend]
+            doc = _leading_doc_comment(lines, idx, lang=lang)
+            calls = _extract_calls_from_lines(body[1:])
+            # Detect React/JSX UI component (PascalCase + JSX return)
+            if lang in ("jsx", "tsx") and fname[0].isupper() and ("<" in "\n".join(body) and "/>" in "\n".join(body)):
+                irf.uis.append(IRUI(name=fname, props=fargs[:40], intent=doc, rel_path=rel_path))
+            irf.symbols.append(IRSymbol(
+                sym_id="",
+                local_key=fname,
+                kind="fn",
+                name=fname,
+                cls_name=None,
+                rel_path=rel_path,
+                start_line=lineno,
+                end_line=fend,
+                args=fargs[:48],
+                docstring=doc,
+                body_sha1=_sha1_lines(body),
+                raw_calls=calls,
+            ))
+            continue
+
+        if cur_class:
+            mm = _JS_METHOD_RE.match(ln)
+            if mm:
+                mname = mm.group(1)
+                if mname in _JS_KEYWORDS:
+                    continue
+                margs = mm.group(2).strip()
+                mend = _find_brace_end(lines, idx)
+                body = lines[idx:mend]
+                doc = _leading_doc_comment(lines, idx, lang=lang)
+                calls = _extract_calls_from_lines(body[1:])
+                irf.symbols.append(IRSymbol(
+                    sym_id="",
+                    local_key="%s.%s" % (cur_class, mname),
+                    kind="fn",
+                    name=mname,
+                    cls_name=cur_class,
+                    rel_path=rel_path,
+                    start_line=lineno,
+                    end_line=mend,
+                    args=margs[:48],
+                    docstring=doc,
+                    body_sha1=_sha1_lines(body),
+                    raw_calls=calls,
+                ))
+
+    return irf
+
+
+def _extract_lua(rel_path: str, text: str, lang: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(rel_path=rel_path, mod_key="", lang=lang, file_sha1=_sha1_text(text), line_count=len(lines))
+    for m in _LUA_REQ_RE.finditer(text):
+        irf.imports.append(m.group(1).strip())
+
+    decls: List[Tuple[int, str, str]] = []
+    for idx, ln in enumerate(lines):
+        m = _LUA_FUNC_RE.match(ln)
+        if m:
+            decls.append((idx, m.group(1), m.group(2).strip()))
+
+    for di, (idx, raw_name, fargs) in enumerate(decls):
+        nxt = decls[di + 1][0] if di + 1 < len(decls) else len(lines)
+        fend = max(idx + 1, nxt)
+        body = lines[idx:fend]
+        doc = _leading_doc_comment(lines, idx, lang=lang)
+        if ":" in raw_name:
+            cls_n, fn_n = raw_name.split(":", 1)
+            local_k = "%s.%s" % (cls_n, fn_n)
+        elif "." in raw_name:
+            cls_n, fn_n = raw_name.split(".", 1)
+            local_k = "%s.%s" % (cls_n, fn_n)
+        else:
+            cls_n, fn_n, local_k = None, raw_name, raw_name
+        irf.symbols.append(IRSymbol(
+            sym_id="",
+            local_key=local_k,
+            kind="fn",
+            name=fn_n,
+            cls_name=cls_n,
+            rel_path=rel_path,
+            start_line=idx + 1,
+            end_line=fend,
+            args=fargs[:48],
+            docstring=doc,
+            body_sha1=_sha1_lines(body),
+            raw_calls=_extract_calls_from_lines(body[1:]),
+        ))
+    return irf
+
+
+def _extract_sql_prisma(rel_path: str, text: str, lang: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(rel_path=rel_path, mod_key="", lang=lang, file_sha1=_sha1_text(text), line_count=len(lines))
+    if lang == "sql":
+        pat = re.compile(r"CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"']?([A-Za-z_]\w*)[`\"']?\s*\((.*?)\);", re.I | re.S)
+        for m in pat.finditer(text):
+            tname = m.group(1)
+            flds: List[IRTableField] = []
+            for raw_col in m.group(2).split(","):
+                c = raw_col.strip()
+                if not c or re.match(r"^(PRIMARY|FOREIGN|UNIQUE|CONSTRAINT|CHECK|INDEX)\b", c, re.I):
+                    continue
+                toks = c.split()
+                if len(toks) >= 2:
+                    cname = toks[0].strip('`"')
+                    ctype = toks[1].lower()
+                    cons = []
+                    up = c.upper()
+                    if "PRIMARY KEY" in up:
+                        cons.append("pk")
+                    if "NOT NULL" in up:
+                        cons.append("nn")
+                    if "UNIQUE" in up:
+                        cons.append("uniq")
+                    if "REFERENCES" in up:
+                        cons.append("fk")
+                    flds.append(IRTableField(name=cname, type_name=ctype, constraints=cons))
+            irf.tables.append(IRTable(name=tname, fields=flds, rel_path=rel_path))
+    else:
+        pat = re.compile(r"model\s+([A-Za-z_]\w*)\s*\{([^}]*)\}")
+        for m in pat.finditer(text):
+            tname = m.group(1)
+            flds = []
+            for ln in m.group(2).splitlines():
+                s = ln.strip()
+                if not s or s.startswith("//") or s.startswith("@@"):
+                    continue
+                toks = s.split()
+                if len(toks) >= 2:
+                    cons = ["pk"] if "@id" in s else ([] + (["uniq"] if "@unique" in s else []))
+                    flds.append(IRTableField(name=toks[0], type_name=toks[1], constraints=cons))
+            irf.tables.append(IRTable(name=tname, fields=flds, rel_path=rel_path))
+    return irf
+
+
+def _extract_openapi(rel_path: str, text: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(rel_path=rel_path, mod_key="", lang="openapi", file_sha1=_sha1_text(text), line_count=len(lines))
+    if rel_path.endswith(".json"):
+        try:
+            obj = json.loads(text)
+            for p, methods in (obj.get("paths") or {}).items():
+                if isinstance(methods, dict):
+                    for m, meta in methods.items():
+                        if m.lower() in ("get", "post", "put", "patch", "delete"):
+                            op_id = meta.get("operationId", "") if isinstance(meta, dict) else ""
+                            summ = meta.get("summary", "") if isinstance(meta, dict) else ""
+                            irf.routes.append(IRRoute(method=m.upper(), path=p, rel_path=rel_path, start_line=1, end_line=1, handler=op_id, intent=summ))
+        except Exception:
+            pass
+    else:
+        cur_path = None
+        for idx, ln in enumerate(lines):
+            pm = re.match(r"^\s{2}(/[^\s:]+):\s*$", ln)
+            if pm:
+                cur_path = pm.group(1)
+                continue
+            mm = re.match(r"^\s{4}(get|post|put|patch|delete):\s*$", ln, re.I)
+            if mm and cur_path:
+                irf.routes.append(IRRoute(method=mm.group(1).upper(), path=cur_path, rel_path=rel_path, start_line=idx + 1, end_line=idx + 1))
+    return irf
+
+
+def _extract_generic_lexical(rel_path: str, text: str, lang: str) -> IRFile:
+    lines = text.splitlines()
+    irf = IRFile(rel_path=rel_path, mod_key="", lang=lang, file_sha1=_sha1_text(text), line_count=len(lines))
+    for idx, ln in enumerate(lines):
+        m = _CLIKE_FUNC_RE.match(ln)
+        if m:
+            fname = m.group(1)
+            if fname in _JS_KEYWORDS:
+                continue
+            fend = _find_brace_end(lines, idx)
+            body = lines[idx:fend]
+            irf.symbols.append(IRSymbol(
+                sym_id="",
+                local_key=fname,
+                kind="fn",
+                name=fname,
+                cls_name=None,
+                rel_path=rel_path,
+                start_line=idx + 1,
+                end_line=fend,
+                args=m.group(2).strip()[:48],
+                docstring=_leading_doc_comment(lines, idx, lang=lang),
+                body_sha1=_sha1_lines(body),
+                raw_calls=_extract_calls_from_lines(body[1:]),
+            ))
+    return irf
+
+
+def extract_file(root_abs: str, rel_path: str) -> Optional[IRFile]:
+    """Extract a single file using thread-safe RAM (mtime_ns, size) cache."""
+    full = os.path.join(root_abs, rel_path)
+    try:
+        st = os.stat(full)
+    except OSError:
+        return None
+    key = os.path.normcase(full)
+    with _CACHE_LOCK:
+        hit = _PARSE_CACHE.get(key)
+        if hit is not None and hit[0] == st.st_mtime_ns and hit[1] == st.st_size:
+            return _clone_ir_file(hit[2])
+
+    try:
+        with open(full, "r", encoding="utf-8", errors="replace") as fh:
+            text = fh.read()
+    except OSError:
+        return None
+
+    base = os.path.basename(rel_path).lower()
+    _, ext = os.path.splitext(base)
+    if ext in (".yaml", ".yml", ".json") and ("openapi" in base or "swagger" in base):
+        parsed = _extract_openapi(rel_path, text)
+    else:
+        lang = CODE_EXT_LANG.get(ext, "generic")
+        if lang == "python":
+            parsed = _extract_python(rel_path, text)
+        elif lang in ("js", "jsx", "ts", "tsx"):
+            parsed = _extract_js_ts(rel_path, text, lang)
+        elif lang in ("luau", "lua"):
+            parsed = _extract_lua(rel_path, text, lang)
+        elif lang in ("sql", "prisma"):
+            parsed = _extract_sql_prisma(rel_path, text, lang)
+        else:
+            parsed = _extract_generic_lexical(rel_path, text, lang)
+
+    with _CACHE_LOCK:
+        _PARSE_CACHE[key] = (st.st_mtime_ns, st.st_size, parsed)
+    return _clone_ir_file(parsed)
+
+
+def _clone_ir_file(f: IRFile) -> IRFile:
+    """Shallow-safe clone so callgraph/cache mutation never corrupts cached Tier-1 parses."""
+    return IRFile(
+        rel_path=f.rel_path,
+        mod_key=f.mod_key,
+        lang=f.lang,
+        file_sha1=f.file_sha1,
+        line_count=f.line_count,
+        file_summary=f.file_summary,
+        imports=list(f.imports),
+        symbols=[
+            IRSymbol(
+                sym_id=s.sym_id,
+                local_key=s.local_key,
+                kind=s.kind,
+                name=s.name,
+                cls_name=s.cls_name,
+                rel_path=s.rel_path,
+                start_line=s.start_line,
+                end_line=s.end_line,
+                args=s.args,
+                bases=s.bases,
+                docstring=s.docstring,
+                auto_hint=s.auto_hint,
+                body_sha1=s.body_sha1,
+                raw_calls=list(s.raw_calls),
+            )
+            for s in f.symbols
+        ],
+        routes=list(f.routes),
+        tables=list(f.tables),
+        uis=list(f.uis),
+        envs=list(f.envs),
+    )
+
+
+def detect_stack_and_profile(files: List[IRFile]) -> Tuple[List[str], str]:
+    langs = {}
+    has_routes = False
+    has_ui = False
+    has_tables = False
+    has_3d = False
+    for f in files:
+        langs[f.lang] = langs.get(f.lang, 0) + 1
+        if f.routes:
+            has_routes = True
+        if f.uis:
+            has_ui = True
+        if f.tables:
+            has_tables = True
+        if f.lang in ("luau", "lua", "gdscript"):
+            has_3d = True
+    top_langs = [k for k, _ in sorted(langs.items(), key=lambda kv: (-kv[1], kv[0]))[:3]]
+    if has_3d:
+        profile = "3d"
+    elif has_ui or has_routes:
+        profile = "web"
+    elif has_tables:
+        profile = "data"
+    else:
+        profile = "core"
+    return top_langs, profile

@@ -2852,6 +2852,72 @@ def run_checks(commands, cwd=None, concurrency=4, timeout=60, total_timeout=150,
     return CheckResult(summary, ok=(failed == 0), passed=passed, failed=failed, results=outcomes)
 
 
+def _load_memir_module():
+    """Import sibling `memir` package lazily (0 external deps)."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    if here not in sys.path:
+        sys.path.insert(0, here)
+    import memir as _memir
+    return _memir
+
+
+def repo_map(root=".", paths=None, query=None, lod=0, files_only=False, max_chars=7800, export_md=None):
+    """Render Tokenizer-Native ASCII MemIR project map (LOD 0/1, callgraph + cached summaries)."""
+    return _load_memir_module().repo_map(
+        root=root, paths=paths, query=query, lod=lod, files_only=files_only, max_chars=max_chars, export_md=export_md
+    )
+
+
+def slice_symbol(target, root=".", max_lines=120, max_chars=7800):
+    """Read exact body by canonical MemIR symbol ID ('mod:Class.func') or 'file:start-end'."""
+    return _load_memir_module().slice_target(root=root, target=target, max_lines=max_lines, max_chars=max_chars)
+
+
+def update_map_summaries(summaries=None, file_summaries=None, root=".", prune=True, dry_run=False):
+    """Update Tier-2 .memir/cache.json summaries atomically keyed by live body_sha1."""
+    return _load_memir_module().update_map_summaries(
+        summaries=summaries, file_summaries=file_summaries, root=root, prune=prune, dry_run=dry_run
+    )
+
+
+def pack_handoff(task="", root=".", max_chars=6000):
+    """Pack a compact ASCII handoff bundle (LOD 1 + !RULE/!BUG) for subagents or post-/compact."""
+    return _load_memir_module().build_handoff(root=root, task=task, max_chars=max_chars)
+
+
+def check_stale_symbols(root=".", paths=None, max_chars=7800):
+    """List symbols with stale cached summaries or missing docs, ranked by hotness."""
+    return _load_memir_module().check_stale(root=root, paths=paths, max_chars=max_chars)
+
+
+def lint_symbol_names(root=".", paths=None, max_chars=7800):
+    """Check <verb>_<entity> symbol naming hygiene & hot undocumented symbols."""
+    return _load_memir_module().check_lint(root=root, paths=paths, max_chars=max_chars)
+
+
+def read_memir_memory(root="."):
+    """Read-only view of .memir/memory.ir (!RULE, !DECISION, !DONE, !BUG, !NEXT)."""
+    m = _load_memir_module()
+    return m.render_memory(m.load_memory(root)).rstrip("\n")
+
+
+def apply_memory_delta(delta_text, root=".", dry_run=False):
+    """Atomically patch .memir/memory.ir with + / ~ / - MemIR delta lines."""
+    return _load_memir_module().apply_memory_delta(root=root, delta_text=delta_text, dry_run=dry_run)
+
+
+def render_memir_delta(root=".", max_chars=7800):
+    """Render LOD 2 MemIR delta (~ + -) since .memir/snapshot.json."""
+    return _load_memir_module().render_delta(root=root, max_chars=max_chars)
+
+
+def compile_ir(ir_input, target_dir, root=".", adapter=None, dry_run=True, options=None):
+    """Compile MemIR via pluggable TranslatorAdapter (dry_run=True by default; preserves user code)."""
+    return _load_memir_module().compile_ir(
+        ir_input, target_dir=target_dir, workspace_root=root, adapter_name=adapter, dry_run=dry_run, options=options
+    ).to_dict()
+
+
 def get_helpers():
     """Return dictionary of all preloaded helper functions for worker.py."""
     return {
@@ -2873,6 +2939,13 @@ def get_helpers():
         "tree": tree,
         "state": state,
         "strip_ansi": strip_ansi,
+        "repo_map": repo_map,
+        "slice_symbol": slice_symbol,
+        "update_map_summaries": update_map_summaries,
+        "pack_handoff": pack_handoff,
+        "lint_symbol_names": lint_symbol_names,
+        "apply_memory_delta": apply_memory_delta,
+        "compile_ir": compile_ir,
     }
 
 
@@ -2975,7 +3048,8 @@ def _main_cli(argv):
             "  python cm_helpers.py [--cwd DIR] slices  '<json_specs>' | path:1-40 ... | --stdin\n"
             "  python cm_helpers.py [--cwd DIR] edits   '<json_edits>' | --stdin [--dry-run] [--best-effort] [--verify '<cmd>']\n"
             "  python cm_helpers.py [--cwd DIR] checks  '<cmd1>' ['<cmd2>' ...] [--no-venv] [--full]\n"
-            "  python cm_helpers.py [--cwd DIR] diff    [rev] [--staged] [--stat-only] [--max-bytes N] [-- <paths...>]"
+            "  python cm_helpers.py [--cwd DIR] diff    [rev] [--staged] [--stat-only] [--max-bytes N] [-- <paths...>]\n"
+            "  python cm_helpers.py [--cwd DIR] map     [--files-only] [--query Q] [--stale] [--lint] [--handoff TASK] [paths...]"
         )
         return 0
 
@@ -3125,6 +3199,37 @@ def _main_cli(argv):
                 paths.append(tok)
             j += 1
         print(git_diff_summary(rev=rev, paths=paths or None, max_bytes=max_b, staged=staged, stat_only=stat_only))
+        return 0
+
+    if cmd == "map":
+        files_only = "--files-only" in rest or "--stat-only" in rest
+        want_stale = "--stale" in rest
+        want_lint = "--lint" in rest
+        query = None
+        handoff_task = None
+        paths = []
+        j = 0
+        while j < len(rest):
+            tok = rest[j]
+            if tok in ("--files-only", "--stat-only", "--stale", "--lint"):
+                j += 1
+            elif tok == "--query" and j + 1 < len(rest):
+                query = rest[j + 1]
+                j += 2
+            elif tok == "--handoff" and j + 1 < len(rest):
+                handoff_task = rest[j + 1]
+                j += 2
+            else:
+                paths.append(tok)
+                j += 1
+        if want_stale:
+            print(check_stale_symbols(paths=paths or None))
+        elif want_lint:
+            print(lint_symbol_names(paths=paths or None))
+        elif handoff_task is not None:
+            print(pack_handoff(task=handoff_task))
+        else:
+            print(repo_map(paths=paths or None, query=query, files_only=files_only))
         return 0
 
     raise SystemExit("Unknown CLI command '%s'. Run with --help." % cmd)

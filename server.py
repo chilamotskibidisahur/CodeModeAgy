@@ -481,23 +481,24 @@ def stop_all_workers():
 CM_READ_TOOL = {
     "name": "cm_read",
     "description": (
-        "Static READ-ONLY tool (zero exec/writes; safe for Plan Mode & auto-allow). "
-        "op: search (pattern/patterns), outline (paths), slices (ranges ['f:1-40']), diff (rev,paths,staged,stat_only)."
+        "Static READ-ONLY tool (0 exec/writes; Plan Mode safe). "
+        "op: search (pattern/patterns), outline (paths), slices (ranges ['f:1-40'] or ['mod:Class.fn']), "
+        "diff (rev,paths,staged,stat_only), map (ASCII MemIR tree; pattern=query|stale|lint|memory|delta|handoff:<task>)."
     ),
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     "inputSchema": {
         "type": "object",
         "properties": {
-            "op": {"type": "string", "enum": ["search", "outline", "slices", "diff"]},
+            "op": {"type": "string", "enum": ["search", "outline", "slices", "diff", "map"]},
             "cwd": {"type": "string", "description": "Workspace dir (pass absolute path)."},
-            "pattern": {"type": "string", "description": "Query or JSON list."},
+            "pattern": {"type": "string", "description": "Query, JSON list, or map mode."},
             "patterns": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Queries (prefix files:|count:|text:|glob:|fuzzy:|git:|regex:).",
+                "description": "Queries (files:|count:|text:|glob:|fuzzy:|git:|regex:).",
             },
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "Dirs, file paths, or globs."},
-            "ranges": {"type": "array", "items": {"type": "string"}, "description": "Slices e.g. ['a.py:1-40']."},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "Dirs, files, or globs."},
+            "ranges": {"type": "array", "items": {"type": "string"}, "description": "Slices e.g. ['a.py:1-40'] or ['mod:fn']."},
             "rev": {"type": "string", "description": "Git rev (HEAD)."},
             "staged": {"type": "boolean"},
             "stat_only": {"type": "boolean"},
@@ -675,10 +676,10 @@ def do_py_reset(args):
 
 
 def do_cm_read(args):
-    """Static, zero-exec, thread-safe read-only handler (search, outline, slices, diff)."""
+    """Static, zero-exec, thread-safe read-only handler (search, outline, slices, diff, map)."""
     op = str(args.get("op") or "").strip().lower()
-    if op not in ("search", "outline", "slices", "diff"):
-        return text_result("Invalid 'op' %r (expected: search | outline | slices | diff)." % (op,), True)
+    if op not in ("search", "outline", "slices", "diff", "map"):
+        return text_result("Invalid 'op' %r (expected: search | outline | slices | diff | map)." % (op,), True)
     cwd = args.get("cwd") or None
     if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
         return text_result("Directory does not exist: %s" % cwd, True)
@@ -779,21 +780,54 @@ def do_cm_read(args):
 
         if op == "slices":
             specs = []
+            symbol_blocks = []
             if raw_ranges:
                 for item in raw_ranges:
                     if isinstance(item, dict):
                         specs.append(item)
                     elif isinstance(item, str):
-                        parsed = cm_helpers._parse_slice_cli_arg(item.strip())
+                        s_item = item.strip()
+                        parsed = cm_helpers._parse_slice_cli_arg(s_item)
                         if parsed is not None:
                             specs.append(parsed)
+                        elif ":" in s_item and not os.path.isfile(os.path.join(work_dir, s_item)):
+                            symbol_blocks.append(cm_helpers.slice_symbol(s_item, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS)))
                         else:
-                            specs.append({"path": item.strip(), "start": 1, "end": 80})
+                            specs.append({"path": s_item, "start": 1, "end": 80})
             elif paths:
                 specs = [{"path": str(p), "start": 1, "end": 80} for p in paths]
-            if not specs:
-                return text_result("op='slices' requires 'ranges' (e.g. ['src/a.py:1-40']) or 'paths'.", True)
-            out = cm_helpers.read_slices(specs, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
+            if not specs and not symbol_blocks:
+                return text_result("op='slices' requires 'ranges' (e.g. ['src/a.py:1-40'] or ['mod:Class.fn']) or 'paths'.", True)
+            chunks = []
+            if specs:
+                chunks.append(cm_helpers.read_slices(specs, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS)))
+            if symbol_blocks:
+                chunks.extend(symbol_blocks)
+            return _finish("\n\n".join(chunks))
+
+        if op == "map":
+            pat = str(args.get("pattern") or "").strip()
+            stat_only = bool(args.get("stat_only", False))
+            cap = min(max_chars, DEFAULT_MAX_CHARS)
+            low_pat = pat.lower()
+            if low_pat == "stale":
+                out = cm_helpers.check_stale_symbols(root=work_dir, paths=[str(p) for p in paths] or None, max_chars=cap)
+            elif low_pat == "lint":
+                out = cm_helpers.lint_symbol_names(root=work_dir, paths=[str(p) for p in paths] or None, max_chars=cap)
+            elif low_pat == "memory":
+                out = cm_helpers.read_memir_memory(root=work_dir)
+            elif low_pat == "delta":
+                out = cm_helpers.render_memir_delta(root=work_dir, max_chars=cap)
+            elif low_pat.startswith("handoff:"):
+                out = cm_helpers.pack_handoff(task=pat[8:].strip(), root=work_dir, max_chars=min(cap, 6000))
+            else:
+                out = cm_helpers.repo_map(
+                    root=work_dir,
+                    paths=[str(p) for p in paths] or None,
+                    query=pat or None,
+                    files_only=stat_only,
+                    max_chars=cap,
+                )
             return _finish(out)
 
         if op == "diff":
