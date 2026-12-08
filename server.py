@@ -1,13 +1,14 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v1.0.1 — zero-dependency split-privilege MCP & persistent Python REPL.
+"""CodeModeAgy MCP server v1.1.0 — zero-dependency split-privilege MCP, MemIR RepoMap & persistent Python REPL.
 
-Provides two tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
+Provides three tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
+  - cm_read  : static read-only (zero exec, Plan Mode safe) search/outline/slices/diff/map
+               (powered by built-in MemIR v1.1 ASCII call-graph, callers, handoff & symbol slices)
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
                auto-reloads edited local .py modules, partial stdout + stack on timeout,
                ANSI-stripped shared-budget Smart Overflow <= 8800B -> _last_out/_last_err,
-               preloaded helpers: find_files/grep/fuzzy_files/git/batch_search/outline/
-               read_slices/apply_edits/undo_edits/run_checks/grep_out/read_json/tree/state)
+               26 preloaded helpers including MemIR RepoMap, atomic apply_edits & auto-.venv)
   - py_reset : reset one session or all sessions ('*')
 
 Protocol: MCP stdio, JSON-RPC 2.0 (one JSON message per line).
@@ -34,7 +35,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "1.0.1"
+SERVER_VERSION = "1.1.0"
 DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
@@ -887,7 +888,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v1.0.1 (%s mode): use cm_read (static read-only, zero exec) for search/outline/slices/diff "
+                    "CodeModeAgy v1.1.0 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
                     % SERVER_MODE

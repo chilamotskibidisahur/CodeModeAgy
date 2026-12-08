@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v1.0.1 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v1.1.0 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "1.0.1", init
+    assert init["result"]["serverInfo"]["version"] == "1.1.0", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -100,7 +100,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('1.0.1' in h[2] for h in hits), hits\n"
+                    "assert any('1.1.0' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -1303,7 +1303,7 @@ def main():
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V1.0.1 CHECKS PASSED")
+    print("ALL V1.1.0 CHECKS PASSED")
 
 
 if __name__ == "__main__":

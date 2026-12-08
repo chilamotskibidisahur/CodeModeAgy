@@ -34,6 +34,9 @@ jobs:
       - name: Run full MCP JSON-RPC & helper test suite
         run: python -u test_client.py
 
+      - name: Run MemIR v1.1 unit, translator & MCP test suite
+        run: python -u tests/test_memir.py
+
       - name: Verify installer & doctor health check
         run: |
           python -u install_antigravity.py --write

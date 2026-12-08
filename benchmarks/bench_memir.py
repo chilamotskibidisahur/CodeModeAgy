@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Reproducible micro-benchmark for MemIR v1.0 across real repositories.
+"""Reproducible micro-benchmark for MemIR v1.1 across real repositories.
 
 Measures:
 - Cold Tier-1 scan ms vs Warm RAM cache ms

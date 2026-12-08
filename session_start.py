@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Ultra-fast Antigravity SessionStart workspace snapshot hook for CodeModeAgy v1.0.1.
+"""Ultra-fast Antigravity SessionStart workspace snapshot hook for CodeModeAgy v1.1.0.
 
 Reads hook JSON payload from stdin, resolves the active workspace (ignoring home/system roots
 and plugin install dirs), and emits a compact <=1.5KB startup snapshot:

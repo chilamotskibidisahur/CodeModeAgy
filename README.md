@@ -2,25 +2,25 @@
 
 # ⚡ CodeModeAgy
 
-**Zero-Dependency Persistent Python REPL, Batched Accelerator & Swarm Engine for Google Antigravity**
+**Zero-Dependency Persistent Python REPL, MemIR v1.1 RepoMap & Swarm Engine for Google Antigravity**
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-2ea44f)](#the-3-mcp-tools--18-preloaded-helpers)
+[![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Tools & Helpers](#the-3-mcp-tools--18-preloaded-helpers) · [Swarm & Sandbox CLI](#swarm--terminal-sandbox-cli) · [Safety](#policy-compliance--safety) · [FAQ](#faq)
+English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How It Works](#how-it-works) · [Benchmarks](#benchmarks) · [Tools & Helpers](#the-3-mcp-tools--26-preloaded-helpers) · [MemIR v1.1](#memir-v11--dual-use-project-ir--repomap) · [Swarm & Sandbox CLI](#swarm--terminal-sandbox-cli) · [Safety](#policy-compliance--safety) · [FAQ](#faq)
 
 </div>
 
 ---
 
-**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. It uses an **Auto Split-Privilege Architecture** exposing **3 ultra-compact flat-schema tools (`2,673 B` total — ~2× smaller than 5-tool plugins)**: a **static zero-exec read-only tool `cm_read`** (`1,065 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) alongside a persistent Python REPL (`py_exec` `1,140 B` + `py_reset` `468 B`) packing **18 preloaded helpers**, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
+**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. `v1.1.0` combines an **Auto Split-Privilege Architecture** (**3 ultra-compact flat-schema tools, `2,779 B` total — ~1.9× smaller than 5-tool plugins**) with the built-in **MemIR v1.1 Dual-Use Project IR & RepoMap engine**: a **static zero-exec read-only tool `cm_read`** (`1,171 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) for pure-ASCII call-trees, exact caller lookup, handoff packs, symbol slices, batched searches, and fair-quota diffs, paired with a persistent Python REPL (`py_exec` `1,140 B` + `py_reset` `468 B`) packing **26 preloaded helpers**, selective code translators, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
 
-| Flagship 2-Project A/B Build | Auto Split-Privilege Schema | Real Monorepo Search & Diff | Spills & Client Intrusion |
+| Flagship 2-Project A/B Build | MemIR v1.1 Monorepo Map (306 Files) | Auto Split-Privilege Schema | Spills & Client Intrusion |
 | :---: | :---: | :---: | :---: |
-| **`-31.0%` turns · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`3` tools / `2,673 B`**<br>`cm_read` `1,065 B` (read-only) · `py_exec` `1,140 B` | **`117.4 ms`** 4-query search (**47×** vs legacy)<br>**`144 / 144` (100%)** 147-file `git diff` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
+| **`-31.0%` turns · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`-42.1%` quota · `-77.8%` work calls**<br>**`1,283.7×`** compression (`10.77 MB → 8.59 KB`) | **`3` tools / `2,779 B`**<br>`cm_read` `1,171 B` (read-only) · `py_exec` `1,140 B` | **`0` disk spills**<br>`<= 8,800 B` shared UTF-8 cap · Zero patching |
 
 ---
 
@@ -31,7 +31,7 @@ English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How
 
 ### One-Command Install (Recommended)
 
-Clones/updates `CodeModeAgy`, registers the MCP server in `~/.gemini/config/mcp_config.json` using **safe `--auto` mode**, bundles the self-contained plugin (`AGENTS.md`, `hooks.json`, `cm_helpers.py`, `session_start.py`) into `~/.gemini/config/plugins/code-mode`, and runs `--doctor` live verification:
+Clones/updates `CodeModeAgy`, registers the MCP server in `~/.gemini/config/mcp_config.json` using **safe `--auto` mode**, bundles the self-contained plugin (`AGENTS.md`, `hooks.json`, `cm_helpers.py`, `session_start.py`, and `memir/`) into `~/.gemini/config/plugins/code-mode`, and runs `--doctor` live verification:
 
 **Windows (PowerShell):**
 ```powershell
@@ -72,7 +72,7 @@ CODEMODE_TOOL_LOADING=lazy curl -fsSL https://raw.githubusercontent.com/chilamot
 ```
 
 #### Standalone Pure MCP Server (Claude Code, Cursor, Codex, Generic MCP Hosts)
-Add `server.py` directly to any standard MCP stdio configuration (zero host-specific dependencies):
+Add `server.py` (full CodeModeAgy + MemIR) or `memir/server.py` (standalone 2-tool `ir_read` + `ir_write`, `1,951 B` total) directly to any standard MCP stdio configuration (zero host-specific dependencies):
 ```json
 {
   "mcpServers": {
@@ -98,24 +98,27 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git to ~/.gemini/tools
 
 AI coding agents lose most wall-clock time not to token generation, but to **serial tool round-trips, cloud safety reviews on fragmented calls, oversized raw tool dumps, environment mismatches, and multi-agent collisions**. CodeModeAgy eliminates these bottlenecks directly:
 
-| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.0.1`) Eliminates It |
+| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.1.0`) Eliminates It |
 |---|---|
-| **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `py_exec` call** (cutting `N` serial reviews down to `1`). |
+| **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `cm_read` / `py_exec` call** (cutting `N` serial reviews down to `1`). |
+| **Blind exploration & handoffs on large repos** | Built-in **MemIR v1.1** (`cm_read(op="map")`) renders a pure-ASCII call-graph & topology map (`<= 8.8 KB`, `141.5 ms` warm on 306 files), pinpoints exact `callers:<sym>` lines, and packs `handoff:<task>` bundles (`!RULE`/`!BUG` + inline short bodies) for subagents or post-`/compact` recovery. |
 | **Cold-start repo exploration** | Non-blocking `SessionStart` hook (`<= 1.5 KB`, `~165–190 ms`) injects git status, manifest summary, 2-level tree, Swarm worktree hint, oversized-rule alerts, and read-only eager-risk warnings once per session. |
 | **Token bloat, disk spills & truncated middle diffs** | Strips ANSI and enforces a **shared `<= 8,800 B` UTF-8 inline cap** across `stdout + stderr + value` (full text kept in RAM `_last_out` / `_last_err`). `git_diff_summary()` uses `--numstat -z` directory grouping so **100% of modified code files** stay visible even on 140+ file diffs. |
 | **Broken `.venv` imports & brittle edit schemas** | `run_checks(..., use_venv=True)` auto-detects and prepends the nearest project `.venv`; `venv_exec()` runs directly in the `.venv` Python binary. `apply_edits` accepts `old`/`new` aliases, auto-recovers indent/line drifts, and prints `±1` line context on duplicate matches. |
-| **Multi-agent `/swarm` collisions & Terminal Sandbox blocks** | 16-session LRU pool with automatic concurrent worktree isolation (`wt_<name>`), plus a self-contained CLI bundled inside `~/.gemini/config/plugins/code-mode/cm_helpers.py` that runs inside Terminal Sandbox even when MCP is off. |
+| **Multi-agent `/swarm` collisions & Terminal Sandbox blocks** | 16-session LRU pool with automatic concurrent worktree isolation (`wt_<name>`), plus a self-contained CLI (`cm_helpers.py` + `memir/`) bundled inside `~/.gemini/config/plugins/code-mode/` that runs inside Terminal Sandbox even when MCP is off. |
 
 ### Hybrid Execution Architecture
 
-CodeModeAgy never replaces Antigravity's locally allowlisted `read_file` (**0 ms cloud review**, up to 800 lines / 46 KB). It pairs native fast reads with batched Python execution and a sandbox-safe CLI fallback:
+CodeModeAgy never replaces Antigravity's locally allowlisted `read_file` (**0 ms cloud review**, up to 800 lines / 46 KB). It pairs native fast reads with static read-only MemIR/batch exploration, persistent Python execution, and a sandbox-safe CLI fallback:
 
 ```text
-  1–2 known small files (<= 800 lines)      ──► Built-in read_file (parallel, 0 ms local allowlist)
-  >= 2 searches / outlines / edits / checks ──► CodeModeAgy py_exec (1 MCP call, persistent RAM, auto .venv)
-  Swarm parallel workers (share / branch)   ──► py_exec(session="<worker>", cwd="<worktree>") or auto-isolated wt_*
-  Subagents / Terminal Sandbox (no MCP)     ──► python ~/.gemini/config/plugins/code-mode/cm_helpers.py <cmd>
-  Long interactive shells / visuals / live  ──► Built-in run_command (background) / read_file (images) / live MCPs
+  1–2 known small files (<= 800 lines)          ──► Built-in read_file (parallel, 0 ms local allowlist)
+  Medium/large repos (>= 15 files) / handoffs   ──► cm_read(op="map", ...) (static read-only MemIR ASCII call-tree)
+  >= 2 searches / outlines / slices / diffs     ──► cm_read(op="search"|"outline"|"slices"|"diff") (zero exec)
+  >= 2 edits + verify / .venv checks / RAM work ──► py_exec (26 helpers, persistent RAM, auto .venv)
+  Swarm parallel workers (share / branch)       ──► py_exec(session="<worker>", cwd="<worktree>") or auto wt_*
+  Subagents / Terminal Sandbox (no MCP)         ──► python ~/.gemini/config/plugins/code-mode/cm_helpers.py <cmd>
+  Long interactive shells / visuals / live MCPs ──► Built-in run_command (background) / read_file (images) / live MCPs
 ```
 
 ### Runtime & Plugin Components
@@ -123,11 +126,12 @@ CodeModeAgy never replaces Antigravity's locally allowlisted `read_file` (**0 ms
 | Component | Path | Role |
 |---|---|---|
 | **MCP Stdio Server** | [server.py](server.py) | Thread-safe JSON-RPC 2.0 server (`cm_read` static read-only + `py_exec`/`py_reset`, plus `--readonly` / `--minimal` modes), 16-session LRU pool, concurrent Swarm isolation |
+| **MemIR v1.1 Engine** | [memir/](memir/) · [memir/server.py](memir/server.py) | Zero-dep Tokenizer-Native ASCII Project IR, call-graph, `.memir/` hash cache & session memory, `pack_handoff`, selective translators (`data_api`, `scene_ci`), CLI & standalone `ir_read`/`ir_write` MCP |
 | **Persistent Worker** | [worker.py](worker.py) | Isolated per-session Python REPL, shared `8,800 B` inline budget (`_last_out`/`_last_err`), live hot-reload for local `.py` + `cm_helpers.py`, timeout stack capture |
-| **18 Helpers + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | All preloaded helpers + self-contained CLI (`outline`, `search`, `slices`, `edits`, `checks`, `diff`), bundled into `~/.gemini/config/plugins/code-mode/` |
+| **26 Helpers + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | All 26 preloaded helpers + self-contained CLI (`map`, `outline`, `search`, `slices`, `edits`, `checks`, `diff`), bundled into `~/.gemini/config/plugins/code-mode/` |
 | **Startup Snapshot Hook** | [session_start.py](session_start.py) | Non-blocking `SessionStart` hook (`<= 1.5 KB`), Swarm worktree hint, `> 12 KB` rule warning, read-only eager-eviction check |
-| **Routing Rules & Manifest** | [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) · [plugin/plugin.json](plugin/plugin.json) | Compact (`~3.3 KB`) hybrid routing rules for Eager, Lazy, Swarm workers, and Sandbox CLI |
-| **Installer & Diagnostics** | [install_antigravity.py](install_antigravity.py) · [install.ps1](install.ps1) · [install.sh](install.sh) | Safe `--auto` / `--lazy` / `--eager` setup, plugin bundling, backups, and live `--doctor` check |
+| **Routing Rules & Manifest** | [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) · [plugin/plugin.json](plugin/plugin.json) | Compact (`~5.7 KB`, `< 12 KB` cap) hybrid routing rules for Eager, Lazy, MemIR thresholds, Swarm workers, and Sandbox CLI |
+| **Installer & Diagnostics** | [install_antigravity.py](install_antigravity.py) · [install.ps1](install.ps1) · [install.sh](install.sh) | Safe `--auto` / `--lazy` / `--eager` setup, plugin + `memir/` bundling, backups, and live `--doctor` check |
 
 ---
 
@@ -155,7 +159,7 @@ Measured on a clean synthetic repo (`155` source files + `600` `.gitignore`d noi
 
 | Synthetic Scenario | Legacy Prototype | Early `0.x` | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,673 B`** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,065 B`) | 5 / `5,222 B` *(~2× larger)* |
+| **Tool schema per LLM turn** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,779 B`** (`cm_read` `1,171 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,171 B`) | 5 / `5,222 B` *(~1.9× larger)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **4-query search (600 `.gitignore`d noise files)** | `133.0 ms` *(❌ leaks noise)* | `92.0 ms` *(✅ clean)* | **`81.4 ms`** *(✅ clean)* | `73.7 ms` *(✅ clean)* |
 | **5-file 10-hunk atomic edit + inline `verify`** | ❌ Unsafe | `103.9 ms` | **`97.8 ms`** *(34% faster)* | `149.1 ms` |
@@ -211,23 +215,63 @@ End-to-end controlled A/B build of **2 complete zero-dependency multi-module pro
 
 </details>
 
+### 5. Unified MemIR v1.1 + RepoMap Benchmarks (Real Repos, Gemini Tokenizer & Live Agents)
+
+#### 5a. Multi-Repo Extraction Speed & Zero-Spill Compression (`benchmarks/bench_memir.py`)
+
+Measured directly across 4 real multi-language repositories (100% Python stdlib, `.gitignore`-aware, `<= 8,800 B` UTF-8 cap):
+
+| Repository | Scale (Files / Syms / Edges / Raw) | Cold Scan | Warm (RAM) | LOD 0 Output | Compression | Bytes vs Unicode |
+|---|---|---:|---:|---:|---:|---:|
+| **CodeModeAgy** *(Python)* | `23` files · `296` syms · `467` edges · `454.6 KB` | `485.7 ms` | `91.9 ms` | **`8,641 B`** *(0 spill)* | **`53.9×`** | `-6.2%` |
+| **TaskFlow API** *(Python)* | `10` files · `89` syms · `213` edges · `74.5 KB` | `172.3 ms` | `81.8 ms` | **`8,623 B`** *(0 spill)* | **`8.8×`** | `-5.5%` |
+| **LedgerLite** *(Node.js ESM)* | `11` files · `70` syms · `64` edges · `69.7 KB` | `96.4 ms` | `77.0 ms` | **`6,980 B`** *(0 spill)* | **`10.2×`** | `-10.4%` |
+| **Production Monorepo** *(Luau)* | **`306` files · `5,619` syms · `13,072+` edges · `10.77 MB`** | **`973.8 ms`** *(2.23× vs v1.0)* | **`141.5 ms`** *(2.75× vs v1.0)* | **`8,588 B`** *(0 spill)* | **`1,283.7×`** | `-9.1%` |
+
+#### 5b. 306-File (`10.77 MB`) Monorepo 4-Way Live Agent Benchmark (`gemini-4-hydrogen-tiered-high`)
+
+Cold architecture impact & exact call-site audit on the 306-file monorepo across 4 isolated subagent arms (**100% verified accuracy on all 4 arms**, parsed directly from `transcript_full.jsonl`):
+
+| Arm (306-File, `10.77 MB` Monorepo) | Turns | Work Calls | Fresh In | Cache Read | Output Tok | Total Tokens | Billable Eq (`1x+0.1x+4x`) | Tool Payload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Arm 1 — Baseline** (`read_file` + `Select-String`) | `7` | `9` | `39,815` | `154,169` | `4,738` | `198,722` | `74,184` | `26,208 B` |
+| **Arm 2 — Unicode Box-Tree** (`8.8 KB` flat truncation) | `9` | `14` | `78,876` | `162,854` | `3,999` | `245,729` | `111,157` | `40,587 B` |
+| **Arm 3 — MemIR v1.0** *(early map without inline handoff)* | `9` | `13` | `41,858` | `193,350` | `4,020` | `239,228` | `77,273` | `41,317 B` |
+| **Arm 4 — MemIR v1.1** (`handoff` inline + `callers:`) | **`4` (`-42.9%`)** | **`2` (`-77.8%`)** | **`27,207` (`-31.7%`)** | **`59,979` (`-61.1%`)** | **`2,436` (`-48.6%`)** | **`89,622` (`-54.9%`)** | **`42,949` (`-42.1%` vs Base / `-61.4%` vs Uni)** | **`14,762 B` (`-43.7%`)** |
+
+<details>
+<summary><b>Real Gemini tokenizer probe, small-repo unified benchmark & honest routing threshold</b></summary>
+
+- **Real Gemini Host Tokenizer (Exact 183 Identical Semantic Lines, `transcript_full.jsonl`):**
+  - Unicode Box-Tree (`├─`, `└─`, `│`, `←`, `→`): `24,055 B` → `8,564` real Gemini tokens.
+  - **MemIR Pure ASCII** (`F`, `fn`, `<`, `>`): **`21,464 B` (`-10.8%` bytes)** → **`8,385` real Gemini tokens (`-179` tokens, `-2.1%`)**.
+  - *Honest takeaway:* Gemini's 256k SentencePiece already encodes common box chars compactly, so the **largest token reduction (`-42.1%` to `-61.4%`) comes from LOD hot-node ranking, exact `callers:<sym>` lookup, and `pack_handoff` inline bodies** — while pure ASCII avoids Windows CP1252 mojibake and keeps the IR strictly 2-way parseable.
+- **Small 8-File Repo Unified `MemIR v1.1 + py_exec` (`TaskFlow` Python API, `17/17 PASS`, `0` errors):**
+  - Baseline (`6` turns, `15` work calls, `54,828` in, `177,614` cache, `7,245` out, `101,569` billable eq, `77,061 B` payload) → **Unified MemIR v1.1 + `py_exec`** (`6` turns, **`10` work calls `-33.3%`**, **`47,007` in `-14.3%`**, **`152,906` cache `-13.9%`**, **`6,118` out `-15.6%`**, **`86,770` billable eq `-14.6%`**, **`52,148 B` payload `-32.3%`**).
+- **3-Stage Build + Cold Handoff (`PulseBoard`, 6-module SQLite+HTTP+CLI app, `flash`, `4/4 PASS`):**
+  - Stage 1 greenfield beat Baseline across every metric (`-27.4%` wall time `135s → 98s`, `-28.6%` turns, `-63.6%` work calls `11 → 4`, `-31.0%` cache, `-24.2%` total tokens, `-10.9%` billable eq).
+  - Stage 3 cold handoff on a tiny 6-file repo exposed an anti-pattern where `flash` tried to `print()` 5 whole small files through `8.8 KB`-capped `py_exec` — now explicitly guarded in `plugin/rules/AGENTS.md`: **use `cm_read(op="map")` on medium/large repos (`>= 15` files), and keep whole-file reads of tiny (`<= 8`-file) repos on parallel built-in `read_file`**.
+
+</details>
+
 <details>
 <summary><b>Fixed prompt overhead breakdown</b></summary>
 
-- Compact split MCP schemas: **`2,673 B` total** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — every tool stays under Antigravity's `1,280 B` per-tool eager budget; in `lazy` mode, **0 B** eager budget is consumed).
-- `plugin/rules/AGENTS.md`: **`~3.3 KB`** (concise routing table + signatures, well under Antigravity's `12 KB` rule cap).
+- Compact split MCP schemas: **`2,779 B` total** (`cm_read` `1,171 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — every tool stays under Antigravity's `1,280 B` per-tool eager budget; in `lazy` mode, **0 B** eager budget is consumed; standalone `memir/server.py` is **`1,951 B` total**: `ir_read` `1,010 B` + `ir_write` `941 B`).
+- `plugin/rules/AGENTS.md`: **`~5.7 KB`** (`5,791 B`, well under Antigravity's `12 KB` rule cap; standalone `memir/plugin/rules/AGENTS.md` is **`3.1 KB`**).
 - `SessionStart` workspace snapshot: **`<= 1.5 KB`** (injected once per session).
 
 </details>
 
 ---
 
-## The 3 MCP Tools & 18 Preloaded Helpers
+## The 3 MCP Tools & 26 Preloaded Helpers
 
 | Task | Preferred Tool | Why |
 |---|---|---|
 | **Read `1–2` small files (`<= 800` lines) or known line ranges** | Built-in `read_file` (parallel) | Locally allowlisted (**0 ms cloud review**, 46 KB inline) |
-| **`>= 2` searches, outlines, slices, or fair-quota `git diff`** | **`cm_read`** (`readOnlyHint: true`, zero exec) | Static flat JSON schema; Plan Mode, auto-allow & small-model safe |
+| **Project call-tree, exact `callers:<sym>`, `handoff:<task>`, or `stale`/`lint`/`memory`** | **`cm_read(op="map", ...)`** (`readOnlyHint: true`) | Pure-ASCII MemIR v1.1 map (`<= 8.8 KB`), `0` disk writes, `0` exec |
+| **`>= 2` searches, outlines, symbol/line slices, or fair-quota `git diff`** | **`cm_read`** (`readOnlyHint: true`, zero exec) | Static flat JSON schema; Plan Mode, auto-allow & small-model safe |
 | **`>= 2` hunks/files in one turn, or edit + inline `verify`** | `py_exec`: `apply_edits`, `undo_edits` | Forgiving `old`/`new`, atomic or `best_effort=True`, indent auto-recovery |
 | **`>= 2` independent build/lint/test commands or `.venv` scripts** | `py_exec`: `run_checks`, `use_venv`, `venv_exec` | Concurrent pool, auto-activates nearest `.venv`, kills process trees on timeout |
 | **Clear stale RAM + run new task in 1 turn** | `py_exec(..., reset=True)` (or `py_reset`) | Drops stale globals without spending an extra round-trip |
@@ -246,7 +290,9 @@ End-to-end controlled A/B build of **2 complete zero-dependency multi-module pro
 4. **Concurrent Checks & Project `.venv` Awareness (`run_checks`, `use_venv`, `venv_exec`)**
    - `run_checks(..., use_venv=True)` automatically discovers the nearest `.venv`/`venv`, prepends its `Scripts`/`bin` folder to `PATH` (including unwrapped direct binaries on Windows), strips ANSI, and kills full process trees (`taskkill /F /T` / `os.killpg`) on timeout.
    - `use_venv(path)` activates `PATH`/`VIRTUAL_ENV` and checks Python minor compatibility before adding `site-packages`; `venv_exec(code, venv=...)` executes directly inside the `.venv` Python binary (safe for C-extensions across Python versions).
-5. **Persistent RAM, Live Hot-Reload & Zero-Spill Budget (`state`, `grep_out`, `read_json`, `tree`, `strip_ansi`)**
+5. **MemIR v1.1 Map, Callers, Handoff, Memory & Selective Translators (`repo_map`, `slice_symbol`, `find_symbol_callers`, `update_map_summaries`, `pack_handoff`, `lint_symbol_names`, `apply_memory_delta`, `compile_ir`)**
+   - Full dual-use ASCII IR directly inside `cm_read(op="map"|"slices")` and preloaded in `py_exec` (details below).
+6. **Persistent RAM, Live Hot-Reload & Zero-Spill Budget (`state`, `grep_out`, `read_json`, `tree`, `strip_ansi`)**
    - Variables, parsed JSON, and imports persist across calls; edited local `.py` modules **and `cm_helpers.py` itself** hot-reload automatically without wiping session RAM.
    - Shared `8,800 B` UTF-8 inline cap across `stdout + stderr + value` guarantees 0 disk spills while keeping full untruncated logs in `_last_out` / `_last_err` (filterable via `grep_out(...)`).
 
@@ -281,23 +327,79 @@ print(run_checks(["pytest -q", "ruff check ."]))
 
 ---
 
+## MemIR v1.1 — Dual-Use Project IR & RepoMap
+
+**MemIR** (`memir/`) is a zero-dependency **Dual-Use Tokenizer-Native Project IR** integrated natively into `CodeModeAgy` (`cm_read` + `py_exec` + `cm_helpers.py`) and also runnable standalone via `memir/server.py` (`ir_read` + `ir_write`) or `python -m memir`.
+
+- **Pure-ASCII 1-Token Grammar (0 Unicode box chars):** Uses `F`, `fn`, `cls`, `route`, `T`, `UI`, `<` (callers), `>` (callees), `!RULE`, `!DONE`, `!BUG`, `!NEXT`, and delta markers `~ / + / -`, while **preserving real symbol/file/route names** so LLMs never reverse-translate before editing.
+- **3 Dynamic Zero-Spill LOD Levels (`<= 8,800 B`):**
+  - **LOD 0 (Project Overview):** Directory/file topology with line counts + hot nodes ranked by `in_degree * 2 + out_degree`.
+  - **LOD 1 (Scoped / 1-Hop Query):** Exact symbols inside target paths or 1-hop caller/callee neighborhood around a keyword.
+  - **LOD 2 (Delta):** Emits only `~ / + / -` changes since the previous `.memir/snapshot.json`.
+- **Tier-1 Static Extractor (0 tokens) + Tier-2 `.memir/` Hash Cache & Session Memory:**
+  - Real Python `ast` + `.gitignore`-aware lexical/call scanners for JS/TS/MJS, Go, Rust, SQL/Prisma, OpenAPI, Luau/Lua, and C-like languages with canonical IDs (`<mod>:<Class.func>`) directly sliceable via `cm_read(op="slices", ranges=["mod:Class.func"])`.
+  - `.memir/cache.json` keys 1-line telegraphic summaries by per-file `body_sha1` (automatically tagging `[stale]` when code changes); `.memir/memory.ir` stores persistent `!RULE`/`!DECISION`/`!DONE`/`!BUG`/`!NEXT` state; `pack_handoff(task)` packs relevant LOD 0/1 + rules + inline short symbol bodies for subagents or post-`/compact` recovery.
+- **Selective Plug-in Translators (`TranslatorAdapter`):** Compiles `T ...` and `route ...` declarations (`data_api` adapter: SQL, Python dataclass, TypeScript interfaces, router & test stubs; `scene_ci` custom-domain SDK sample) with `dry_run=True` default, atomic writes, workspace path-traversal guard, and **`// @memir:begin` .. `// @memir:end` markers that never overwrite hand-written business logic**.
+- **`<verb>_<entity>` Naming Lint:** `pattern="lint"` (`lint_symbol_names()`) flags vague names (`handle`, `process`, `helper`, `utils`) so 1-shot symbol lookup hits on the first try.
+
+```text
+@proj myapp | stack:py,sqlite | profile:web
+F src/auth.py (4 sym, 118L) | token verify & session guard
+  fn auth:verify_token(tok, secret) L14-48 < api:handle_login > crypto:hmac_check | verify signed jwt
+  route POST /v1/login L52-84 > auth:verify_token, db:load_user | issue session token
+T users(id int pk, email text unique, role text)
+!RULE never log raw bearer tokens
+!NEXT add rate limit to POST /v1/login
+```
+
+<details>
+<summary><b>Using MemIR via <code>cm_read</code>, <code>cm_helpers.py</code> CLI, or standalone <code>memir</code></b></summary>
+
+```python
+# Via CodeModeAgy cm_read (100% static read-only, zero exec)
+cm_read(op="map", cwd="/repo")                               # LOD 0 project map
+cm_read(op="map", cwd="/repo", pattern="callers:verify_token") # exact file:line caller sites
+cm_read(op="map", cwd="/repo", pattern="handoff:fix jwt bug")  # subagent handoff pack
+cm_read(op="map", cwd="/repo", pattern="stale")                # stale / lint / memory / delta
+cm_read(op="slices", cwd="/repo", ranges=["auth:verify_token", "api:handle_login"])
+```
+
+```bash
+# Via bundled CodeModeAgy Sandbox CLI
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --callers verify_token
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --handoff "fix jwt bug"
+
+# Via standalone MemIR CLI / MCP server
+python -m memir --cwd /repo map
+python -m memir --cwd /repo compile --adapter data_api --target-dir gen --dry-run
+python -u /path/to/CodeModeAgy/memir/server.py   # standalone ir_read (1,010B) + ir_write (941B)
+```
+
+</details>
+
+---
+
 ## Swarm & Terminal Sandbox CLI
 
-`CodeModeAgy v1.0.1` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
+`CodeModeAgy v1.1.0` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
 
 1. **16-Session Concurrent Pool with Safe LRU Eviction (`server.py`):** Up to 16 parallel worker sessions run concurrently on separate threads and isolated Python subprocesses. When full, the oldest idle session is evicted automatically instead of failing with `Too many active sessions`.
 2. **Automatic Collision Isolation on `default`:** Even if two Swarm workers forget to pass `session="<worker-name>"` and invoke `py_exec` simultaneously from two different worktrees, `server.py` detects the live collision and auto-routes the second worker into a deterministic `wt_<worktree>` session — zero blocking, zero cross-worktree `cwd`/RAM corruption.
 3. **Automatic Swarm Worktree Hints (`session_start.py`):** Detects git worktrees (`.git` pointer file) and injects `Swarm worktree: <name> (pass session='<name>' + cwd on py_exec for parallel isolation)` into `[code-mode startup snapshot]`.
-4. **Self-Contained Plugin Sandbox CLI (`~/.gemini/config/plugins/code-mode/cm_helpers.py`):** `--write` bundles `cm_helpers.py` and `session_start.py` directly inside Antigravity's official plugin directory so Swarm subagents and sandboxed `run_command` shells can execute all core tools even if MCP is disabled or evicted:
+4. **Self-Contained Plugin Sandbox CLI (`~/.gemini/config/plugins/code-mode/cm_helpers.py`):** `--write` bundles `cm_helpers.py`, `session_start.py`, and `memir/` directly inside Antigravity's official plugin directory so Swarm subagents and sandboxed `run_command` shells can execute all core tools even if MCP is disabled or evicted:
 
 ```bash
+# MemIR ASCII call-tree, exact callers, and handoff packs
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --callers verify_token
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --handoff "refactor auth"
+
 # Symbol outlines
 python ~/.gemini/config/plugins/code-mode/cm_helpers.py outline src/app.py src/service.ts
 
 # Batched search (supports --cwd and --stdin to avoid shell quoting issues)
 echo '[{"type":"text","pattern":"TODO"}]' | python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo search --stdin
 
-# Targeted line slices (JSON or shorthand path:start-end)
+# Targeted line or canonical symbol slices (path:start-end or mod:Class.fn)
 python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo slices src/app.py:1-40,120-150
 
 # Atomic multi-file edits from stdin
@@ -368,7 +470,7 @@ Antigravity enforces a shared token budget (`customization_budget`) across skill
 <details>
 <summary><b>Why 3 tools (<code>cm_read</code> + <code>py_exec</code> + <code>py_reset</code>) instead of 5+ separate MCP tools?</b></summary>
 
-Exposing 18 composable helpers inside a persistent Python session cuts per-turn MCP schema overhead by **~4×** (`1,317 B` vs `5,222 B`), keeps `py_exec` under Antigravity's `1,280 B` per-tool eager cap, avoids nested-JSON argument corruption in Lazy mode, and lets the agent combine search + AST parsing + data transformation + atomic edits + verification in a single round-trip while keeping intermediate results in RAM.
+Exposing 26 composable helpers (plus the full MemIR v1.1 RepoMap engine) inside 3 flat-schema tools cuts per-turn MCP schema overhead by **~1.9×** (`2,779 B` vs `5,222 B`, or `1,171 B` in `--readonly`), keeps every tool under Antigravity's `1,280 B` per-tool eager cap, avoids nested-JSON argument corruption in Lazy mode, and lets the agent combine call-graph mapping + search + AST parsing + atomic edits + verification in a single round-trip while keeping intermediate results in RAM.
 
 </details>
 
@@ -410,14 +512,20 @@ Each worker passes `session="<worker-name>"` (hinted automatically by `SessionSt
 ## Development & Verification
 
 ```bash
-# Run full 32-group MCP JSON-RPC, Swarm, .venv, diff & sandbox CLI test suite
+# Run full 38-group MCP JSON-RPC, Swarm, .venv, diff & sandbox CLI test suite
 python -u test_client.py
+
+# Run 8-group MemIR v1.1 call-graph, hash cache, handoff, translator & MCP test suite
+python -u tests/test_memir.py
+
+# Run reproducible MemIR compression & speed micro-benchmark on one or more repos
+python -u benchmarks/bench_memir.py /path/to/repo
 
 # Verify local installation, schema budget, sandbox CLI & live handshake
 python -u install_antigravity.py --doctor
 ```
 
-GitHub Actions CI validates every push across a **6-job matrix** (`ubuntu-latest`, `macos-latest`, `windows-latest` × Python `3.10` & `3.12`), running both `test_client.py` and `install_antigravity.py --write && --doctor`.
+GitHub Actions CI validates every push across a **5-job matrix** (`ubuntu-latest` & `windows-latest` × Python `3.10` & `3.12`, plus `macos-latest` × Python `3.12`), running `test_client.py`, `tests/test_memir.py`, and `install_antigravity.py --write && --doctor`.
 
 ## License
 

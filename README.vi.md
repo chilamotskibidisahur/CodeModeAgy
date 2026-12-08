@@ -2,25 +2,25 @@
 
 # ⚡ CodeModeAgy
 
-**Phiên Python REPL Sống, Bộ Tăng Tốc Gom Lệnh & Động Cơ `/swarm` Không Dependency cho Google Antigravity**
+**Phiên Python REPL Sống, MemIR v1.1 RepoMap & Động Cơ `/swarm` Không Dependency cho Google Antigravity**
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
-[![Version 1.0.1](https://img.shields.io/badge/version-1.0.1-2ea44f)](#3-mcp-tool--18-helper-nạp-sẵn)
+[![Version 1.1.0](https://img.shields.io/badge/version-1.1.0-2ea44f)](#3-mcp-tool--26-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tuân-thủ-chính-sách--an-toàn)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Cơ chế hoạt động](#cơ-chế-hoạt-động) · [Benchmark](#benchmark) · [Tool & Helper](#3-mcp-tool--18-helper-nạp-sẵn) · [Swarm & Sandbox CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [An toàn](#tuân-thủ-chính-sách--an-toàn) · [FAQ](#câu-hỏi-thường-gặp-faq)
+[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Cơ chế hoạt động](#cơ-chế-hoạt-động) · [Benchmark](#benchmark) · [Tool & Helper](#3-mcp-tool--26-helper-nạp-sẵn) · [MemIR v1.1](#memir-v11--chuẩn-ir-dự-án-2-chiều--repomap) · [Swarm & Sandbox CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [An toàn](#tuân-thủ-chính-sách--an-toàn) · [FAQ](#câu-hỏi-thường-gặp-faq)
 
 </div>
 
 ---
 
-**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.0.1` sử dụng **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** với **3 tool schema phẳng siêu gọn (`2,673 B` — nhẹ hơn ~2× so với plugin 5 tool)**: 1 tool đọc tĩnh không `exec()` **`cm_read`** (`1,065 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset` `468 B`) chứa **18 helper nạp sẵn**, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
+**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.1.0` kết hợp **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** (**3 tool schema phẳng siêu gọn `2,779 B` — nhẹ hơn ~1.9× so với plugin 5 tool**) cùng lõi **MemIR v1.1 (Dual-Use Project IR & RepoMap)** tích hợp sẵn: tool đọc tĩnh không `exec()` **`cm_read`** (`1,171 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) dựng bản đồ call-graph thuần ASCII, truy vết `callers:`, đóng gói `handoff:`, cắt lát theo mã hàm, tìm kiếm gom lô & diff chia quota — đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset` `468 B`) chứa **26 helper nạp sẵn**, bộ dịch sinh code có chọn lọc, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
 
-| Benchmark Dựng 2 Dự Án Thật (Flagship) | Schema Tự Động Tách Quyền | Tìm kiếm & Diff Monorepo thật | Tràn Spill & Can thiệp Client |
+| Benchmark Dựng 2 Dự Án Thật (Flagship) | MemIR v1.1 Monorepo (306 File) | Schema Tự Động Tách Quyền | Tràn Spill & Can thiệp Client |
 | :---: | :---: | :---: | :---: |
-| **`-31.0%` lượt LLM · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`3` tool / `2,673 B`**<br>`cm_read` `1,065 B` (chỉ đọc) · `py_exec` `1,140 B` | **`117.4 ms`** 4 truy vấn (**47×** bản cũ)<br>**`144 / 144` (100%)** mega-diff 147 file | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
+| **`-31.0%` lượt LLM · `-68.0%` work calls**<br>**`-37.1%` cache · `-13.2%` out · `-15.8%` time** | **`-42.1%` quota · `-77.8%` work calls**<br>**nén `1,283.7×`** (`10.77 MB → 8.59 KB`) | **`3` tool / `2,779 B`**<br>`cm_read` `1,171 B` (chỉ đọc) · `py_exec` `1,140 B` | **`0` spill ra đĩa**<br>Ngân sách chung `<= 8,800 B` · 0 patch client |
 
 ---
 
@@ -31,7 +31,7 @@
 
 ### Cài nhanh 1 lệnh (Khuyên dùng)
 
-Tự động clone/cập nhật `CodeModeAgy`, đăng ký MCP server vào `~/.gemini/config/mcp_config.json` ở **chế độ `--auto` an toàn**, đóng gói plugin khép kín (`AGENTS.md`, `hooks.json`, `cm_helpers.py`, `session_start.py`) vào `~/.gemini/config/plugins/code-mode` và chạy `--doctor` kiểm tra sống:
+Tự động clone/cập nhật `CodeModeAgy`, đăng ký MCP server vào `~/.gemini/config/mcp_config.json` ở **chế độ `--auto` an toàn**, đóng gói plugin khép kín (`AGENTS.md`, `hooks.json`, `cm_helpers.py`, `session_start.py` và thư mục `memir/`) vào `~/.gemini/config/plugins/code-mode` và chạy `--doctor` kiểm tra sống:
 
 **Windows (PowerShell):**
 ```powershell
@@ -72,7 +72,7 @@ CODEMODE_TOOL_LOADING=lazy curl -fsSL https://raw.githubusercontent.com/chilamot
 ```
 
 #### Chạy như MCP Server thuần (Claude Code, Cursor, Codex, MCP host khác)
-Gắn thẳng `server.py` vào cấu hình MCP stdio của bất kỳ host chuẩn nào:
+Gắn thẳng `server.py` (đầy đủ CodeModeAgy + MemIR) hoặc `memir/server.py` (chỉ MemIR độc lập 2 tool `ir_read` + `ir_write`, tổng `1,951 B`) vào cấu hình MCP stdio của bất kỳ host chuẩn nào:
 ```json
 {
   "mcpServers": {
@@ -98,21 +98,24 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git vào ~/.gemini/too
 
 Độ trễ thực tế của AI coding agent hiếm khi đến từ tốc độ sinh chữ, mà chủ yếu do **vòng lặp gọi tool rời rạc qua kiểm duyệt cloud, tràn dữ liệu đầu ra, lệch môi trường `.venv` và xung đột giữa nhiều agent**. CodeModeAgy xử lý trực tiếp từng nút thắt đó:
 
-| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.0.1`) giải quyết |
+| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.1.0`) giải quyết |
 |---|---|
-| **Kiểm duyệt cloud tuần tự trên lệnh rời rạc** | Gom `>= 2` tìm kiếm, outline nhiều file, sửa nhiều file + `verify`, hoặc tối đa 12 lệnh check song song vào **1 lượt `py_exec`** (giảm `N` lượt review xuống `1`). |
+| **Kiểm duyệt cloud tuần tự trên lệnh rời rạc** | Gom `>= 2` tìm kiếm, outline nhiều file, sửa nhiều file + `verify`, hoặc tối đa 12 lệnh check song song vào **1 lượt `cm_read` / `py_exec`** (giảm `N` lượt review xuống `1`). |
+| **Mò mẫm repo hàng trăm file & bàn giao subagent** | Lõi **MemIR v1.1** (`cm_read(op="map")`) dựng bản đồ call-graph thuần ASCII (`<= 8.8 KB`, `141.5 ms` warm trên 306 file), tìm chính xác dòng gọi `callers:<sym>` và đóng gói `handoff:<task>` (`!RULE`/`!BUG` + thân hàm ngắn) cho subagent hoặc khôi phục sau `/compact`. |
 | **Tốn nhiều lượt khám phá dự án đầu phiên** | Hook `SessionStart` không khóa pipe (`<= 1.5 KB`, `~165–190 ms`) bơm 1 lần duy nhất trạng thái git, stack, cây 2 cấp, gợi ý Swarm worktree, cảnh báo rule `> 12 KB` và cảnh báo `eager-risk` chỉ đọc. |
 | **Phình context, tràn spill & cắt rụng file giữa khi `git diff`** | Xóa ANSI và áp **ngân sách chung `<= 8,800 B` UTF-8** cho `stdout + stderr + value` (bản gốc giữ trong RAM `_last_out` / `_last_err`). `git_diff_summary()` gom nhóm thư mục bằng `--numstat -z` giúp hiện đủ **100% file code** ngay cả với mega-diff 140+ file. |
 | **Lệch `.venv` dự án & abort cả lô edit vì sai 1 hunk** | `run_checks(..., use_venv=True)` tự tìm và kích hoạt `.venv` gần nhất; `venv_exec()` chạy thẳng trong binary `.venv`. `apply_edits` nhận alias `old`/`new`, tự cứu lệch indent/dòng và in kèm `±1` dòng ngữ cảnh khi trùng nhiều vị trí. |
-| **Xung đột `/swarm` & bị chặn bởi Terminal Sandbox** | Pool 16 phiên LRU có tự cô lập worktree (`wt_<tên>`), kèm CLI khép kín nằm ngay trong `~/.gemini/config/plugins/code-mode/cm_helpers.py` chạy được xuyên Terminal Sandbox kể cả khi MCP bị tắt. |
+| **Xung đột `/swarm` & bị chặn bởi Terminal Sandbox** | Pool 16 phiên LRU có tự cô lập worktree (`wt_<tên>`), kèm CLI khép kín (`cm_helpers.py` + `memir/`) nằm ngay trong `~/.gemini/config/plugins/code-mode/` chạy được xuyên Terminal Sandbox kể cả khi MCP bị tắt. |
 
 ### Kiến trúc phối hợp Hybrid
 
-CodeModeAgy không bao giờ thay thế `read_file` gốc (được allowlist cục bộ **0 ms**, đọc 800 dòng / 46 KB). Nó kết hợp đọc gốc siêu nhanh với gom lệnh Python và fallback CLI trong sandbox:
+CodeModeAgy không bao giờ thay thế `read_file` gốc (được allowlist cục bộ **0 ms**, đọc 800 dòng / 46 KB). Nó kết hợp đọc gốc siêu nhanh với khám phá MemIR chỉ đọc tĩnh, gom lệnh Python sống và fallback CLI trong sandbox:
 
 ```text
   1–2 file nhỏ đã biết đường dẫn (<= 800 dòng) ──► Built-in read_file (song song, 0 ms local allowlist)
-  >= 2 tìm kiếm / outline / sửa / check        ──► CodeModeAgy py_exec (1 MCP call, RAM sống, auto .venv)
+  Repo vừa/lớn (>= 15 file) / callers / handoff──► cm_read(op="map", ...) (chỉ đọc tĩnh, MemIR ASCII call-tree)
+  >= 2 tìm kiếm / outline / cắt lát / diff     ──► cm_read(op="search"|"outline"|"slices"|"diff") (không exec)
+  >= 2 sửa + verify / check .venv / xử lý RAM  ──► py_exec (26 helper, RAM sống, auto .venv)
   Swarm worker song song (share / branch)      ──► py_exec(session="<worker>", cwd="<worktree>") hoặc tự tách wt_*
   Subagent / Terminal Sandbox (không có MCP)   ──► python ~/.gemini/config/plugins/code-mode/cm_helpers.py <cmd>
   Lệnh nền dài / duyệt ảnh / MCP có trạng thái ──► Built-in run_command (nền) / read_file (ảnh) / MCP riêng
@@ -123,11 +126,12 @@ CodeModeAgy không bao giờ thay thế `read_file` gốc (được allowlist c�
 | Thành phần | Đường dẫn | Vai trò |
 |---|---|---|
 | **MCP Stdio Server** | [server.py](server.py) | Server JSON-RPC 2.0 đa luồng (`cm_read` chỉ đọc tĩnh + `py_exec`/`py_reset`, kèm chế độ `--readonly` / `--minimal`), pool 16 phiên LRU, tự cô lập Swarm |
+| **Lõi MemIR v1.1** | [memir/](memir/) · [memir/server.py](memir/server.py) | Chuẩn IR ASCII 0 dependency, call-graph, hash cache & bộ nhớ phiên `.memir/`, `pack_handoff`, bộ dịch sinh code có chọn lọc (`data_api`, `scene_ci`), CLI & MCP độc lập `ir_read`/`ir_write` |
 | **Worker REPL Sống** | [worker.py](worker.py) | Tiến trình Python riêng từng phiên, ngân sách chung `8,800 B` (`_last_out`/`_last_err`), tự hot-reload `.py` cục bộ + `cm_helpers.py`, bắt stack khi timeout |
-| **18 Helper + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | Toàn bộ helper nạp sẵn + CLI khép kín (`outline`, `search`, `slices`, `edits`, `checks`, `diff`), tự đóng gói vào `~/.gemini/config/plugins/code-mode/` |
+| **26 Helper + Sandbox CLI** | [cm_helpers.py](cm_helpers.py) | Toàn bộ 26 helper nạp sẵn + CLI khép kín (`map`, `outline`, `search`, `slices`, `edits`, `checks`, `diff`), tự đóng gói vào `~/.gemini/config/plugins/code-mode/` |
 | **Hook `SessionStart`** | [session_start.py](session_start.py) | Snapshot `<= 1.5 KB` không treo pipe, gợi ý Swarm worktree, cảnh báo rule `> 12 KB` và kiểm tra `eager-risk` chỉ đọc |
-| **Luật & Manifest Plugin** | [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) · [plugin/plugin.json](plugin/plugin.json) | Bộ luật điều hướng gọn (`~3.3 KB`) hỗ trợ Eager, Lazy, Swarm worker và Sandbox CLI |
-| **Bộ cài & Chẩn đoán** | [install_antigravity.py](install_antigravity.py) · [install.ps1](install.ps1) · [install.sh](install.sh) | Cài đặt `--auto` / `--lazy` / `--eager`, đóng gói plugin, sao lưu tự động và `--doctor` kiểm tra sống |
+| **Luật & Manifest Plugin** | [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) · [plugin/plugin.json](plugin/plugin.json) | Bộ luật điều hướng gọn (`~5.7 KB`, dưới trần `12 KB`) hỗ trợ Eager, Lazy, ngưỡng MemIR, Swarm worker và Sandbox CLI |
+| **Bộ cài & Chẩn đoán** | [install_antigravity.py](install_antigravity.py) · [install.ps1](install.ps1) · [install.sh](install.sh) | Cài đặt `--auto` / `--lazy` / `--eager`, đóng gói plugin + `memir/`, sao lưu tự động và `--doctor` kiểm tra sống |
 
 ---
 
@@ -155,7 +159,7 @@ Mọi số liệu bên dưới đều được đo trực tiếp qua **MCP stdio
 
 | Bài test | Bản cũ | Bản thử nghiệm | **CodeModeAgy `v1.0.1`** | `agy-fast v0.3.4` (Node) |
 |---|---:|---:|---:|---:|
-| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,673 B`** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,065 B`) | 5 / `5,222 B` *(nặng ~2×)* |
+| **Tool schema nạp mỗi lượt LLM** | 2 / `1,241 B` | 2 / `1,438 B` | **3 / `2,779 B`** (`cm_read` `1,171 B`, `py_exec` `1,140 B`, `py_reset` `468 B`; `--readonly` `1,171 B`) | 5 / `5,222 B` *(nặng ~1.9×)* |
 | **MCP Cold Start (`initialize` + `tools/list`)** | `113.5 ms` | `115.6 ms` | **`83.7 ms`** | `78.4 ms` |
 | **Tìm 4 truy vấn (repo có 600 file `.gitignore`)** | `133.0 ms` *(❌ lọt rác)* | `92.0 ms` *(✅ sạch)* | **`81.4 ms`** *(✅ sạch)* | `73.7 ms` *(✅ sạch)* |
 | **Sửa Atomic 5 file (10 hunks) + `verify`** | ❌ Không an toàn | `103.9 ms` | **`97.8 ms`** *(nhanh hơn 34%)* | `149.1 ms` |
@@ -211,23 +215,63 @@ Thử nghiệm đối chứng A/B khép kín khi dựng **2 dự án đa module 
 
 </details>
 
+### 5. Benchmark MemIR v1.1 + RepoMap Hợp Nhất (Repo thật, Tokenizer Gemini & Agent sống)
+
+#### 5a. Tốc độ trích xuất & Tỷ lệ nén Zero-Spill đa dự án (`benchmarks/bench_memir.py`)
+
+Đo trực tiếp trên 4 dự án đa ngôn ngữ thật (100% Python stdlib, tôn trọng `.gitignore`, trần cứng `<= 8,800 B` UTF-8):
+
+| Dự án | Quy mô (File / Symbol / Cạnh / Raw) | Quét lạnh (Cold) | Quét ấm (RAM) | Đầu ra LOD 0 | Tỷ lệ nén | Byte vs Unicode |
+|---|---|---:|---:|---:|---:|---:|
+| **CodeModeAgy** *(Python)* | `23` file · `296` sym · `467` cạnh · `454.6 KB` | `485.7 ms` | `91.9 ms` | **`8,641 B`** *(0 spill)* | **`53.9×`** | `-6.2%` |
+| **TaskFlow API** *(Python)* | `10` file · `89` sym · `213` cạnh · `74.5 KB` | `172.3 ms` | `81.8 ms` | **`8,623 B`** *(0 spill)* | **`8.8×`** | `-5.5%` |
+| **LedgerLite** *(Node.js ESM)* | `11` file · `70` sym · `64` cạnh · `69.7 KB` | `96.4 ms` | `77.0 ms` | **`6,980 B`** *(0 spill)* | **`10.2×`** | `-10.4%` |
+| **Monorepo sản xuất** *(Luau)* | **`306` file · `5,619` sym · `13,072+` cạnh · `10.77 MB`** | **`973.8 ms`** *(nhanh 2.23× v1.0)* | **`141.5 ms`** *(nhanh 2.75× v1.0)* | **`8,588 B`** *(0 spill)* | **`1,283.7×`** | `-9.1%` |
+
+#### 5b. Benchmark Agent 4 nhánh trên Monorepo 306 File / `10.77 MB` (`gemini-4-hydrogen-tiered-high`)
+
+Tác vụ kiểm toán kiến trúc lạnh & truy tìm chính xác mọi điểm gọi hàm (call-sites) trên monorepo 306 file qua 4 nhánh subagent cô lập (**độ chính xác 100% cả 4 nhánh**, bóc trực tiếp từ `transcript_full.jsonl`):
+
+| Nhánh đối chứng (Monorepo 306 file, `10.77 MB`) | Lượt LLM | Work Calls | Fresh In | Cache Read | Output Tok | Tổng Token | Billable Eq (`1x+0.1x+4x`) | Tool Payload |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|
+| **Nhánh 1 — Baseline** (`read_file` + `Select-String`) | `7` | `9` | `39,815` | `154,169` | `4,738` | `198,722` | `74,184` | `26,208 B` |
+| **Nhánh 2 — Cây Unicode** (cắt phẳng `8.8 KB`) | `9` | `14` | `78,876` | `162,854` | `3,999` | `245,729` | `111,157` | `40,587 B` |
+| **Nhánh 3 — MemIR v1.0** *(chưa có inline handoff)* | `9` | `13` | `41,858` | `193,350` | `4,020` | `239,228` | `77,273` | `41,317 B` |
+| **Nhánh 4 — MemIR v1.1** (`handoff` inline + `callers:`) | **`4` (`-42.9%`)** | **`2` (`-77.8%`)** | **`27,207` (`-31.7%`)** | **`59,979` (`-61.1%`)** | **`2,436` (`-48.6%`)** | **`89,622` (`-54.9%`)** | **`42,949` (`-42.1%` vs Base / `-61.4%` vs Uni)** | **`14,762 B` (`-43.7%`)** |
+
+<details>
+<summary><b>Đo tokenizer Gemini thật, benchmark repo nhỏ hợp nhất & ngưỡng điều hướng trung thực</b></summary>
+
+- **Đo trực tiếp trên Tokenizer thật của Gemini (183 dòng ngữ nghĩa giống hệt nhau, `transcript_full.jsonl`):**
+  - Cây hộp Unicode (`├─`, `└─`, `│`, `←`, `→`): `24,055 B` → `8,564` token Gemini thật.
+  - **MemIR thuần ASCII** (`F`, `fn`, `<`, `>`): **`21,464 B` (`-10.8%` byte)** → **`8,385` token Gemini thật (`-179` token, `-2.1%`)**.
+  - *Kết luận trung thực:* Bộ từ vựng SentencePiece 256k của Gemini đã mã hóa ký tự hộp khá gọn, nên **mức tiết kiệm lớn nhất (`-42.1%` tới `-61.4%`) đến từ thuật toán xếp hạng nút nóng LOD, tra thẳng `callers:<sym>` và đóng gói thân hàm ngắn trong `pack_handoff`** — trong khi chuẩn ASCII tránh lỗi mã hóa CP1252 trên Windows và đảm bảo parse ngược 2 chiều chuẩn xác.
+- **Repo nhỏ 8 file (`TaskFlow` Python API, `17/17 PASS`, `0` lỗi) — Hợp nhất `MemIR v1.1 + py_exec`:**
+  - Baseline (`6` lượt, `15` work calls, `54,828` in, `177,614` cache, `7,245` out, `101,569` billable eq, `77,061 B` payload) → **Hợp nhất MemIR v1.1 + `py_exec`** (`6` lượt, **`10` work calls `-33.3%`**, **`47,007` in `-14.3%`**, **`152,906` cache `-13.9%`**, **`6,118` out `-15.6%`**, **`86,770` billable eq `-14.6%`**, **`52,148 B` payload `-32.3%`**).
+- **Dựng 3 giai đoạn + Bàn giao lạnh (`PulseBoard`, app 6 module SQLite+HTTP+CLI, `flash`, `4/4 PASS`):**
+  - Giai đoạn 1 dựng mới thắng Baseline ở mọi chỉ số (`-27.4%` thời gian `135s → 98s`, `-28.6%` lượt, `-63.6%` work calls `11 → 4`, `-31.0%` cache, `-24.2%` tổng token, `-10.9%` billable eq).
+  - Giai đoạn 3 bàn giao lạnh trên repo siêu nhỏ 6 file giúp phát hiện một lỗi thói quen khi `flash` in cả 5 file đầy đủ qua `py_exec` bị trần `8.8 KB` — hiện đã chặn rõ trong `plugin/rules/AGENTS.md`: **dùng `cm_read(op="map")` cho repo vừa/lớn (`>= 15` file), còn đọc nguyên file trên repo nhỏ (`<= 8` file) thì giữ trên `read_file` gốc song song**.
+
+</details>
+
 <details>
 <summary><b>Chi phí prompt cố định (Fixed Prompt Overhead)</b></summary>
 
-- Bộ schema tách quyền gọn: **`2,673 B` tổng** (`cm_read` `1,065 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — cả 3 đều dưới ngưỡng `1,280 B` Eager của Antigravity; khi ở chế độ `lazy` tốn **0 B** ngân sách Eager).
-- `plugin/rules/AGENTS.md`: **`~3.3 KB`** (gọn gàng, dưới xa giới hạn cắt 12 KB của Antigravity).
+- Bộ schema tách quyền gọn: **`2,779 B` tổng** (`cm_read` `1,171 B`, `py_exec` `1,140 B`, `py_reset` `468 B` — cả 3 đều dưới ngưỡng `1,280 B` Eager của Antigravity; khi ở chế độ `lazy` tốn **0 B** ngân sách Eager; bản MCP độc lập `memir/server.py` tổng **`1,951 B`**: `ir_read` `1,010 B` + `ir_write` `941 B`).
+- `plugin/rules/AGENTS.md`: **`~5.7 KB`** (`5,791 B`, dưới xa giới hạn cắt `12 KB` của Antigravity; file `memir/plugin/rules/AGENTS.md` độc lập chỉ **`3.1 KB`**).
 - Snapshot `SessionStart`: **`<= 1.5 KB`** (bơm 1 lần đầu phiên).
 
 </details>
 
 ---
 
-## 3 MCP Tool & 18 Helper nạp sẵn
+## 3 MCP Tool & 26 Helper nạp sẵn
 
 | Tác vụ | Tool nên dùng | Lý do |
 |---|---|---|
 | **Đọc `1–2` file nhỏ (`<= 800` dòng) hoặc khoảng dòng đã biết** | Built-in `read_file` (song song) | Allowlist cục bộ (**0 ms cloud review**, 46 KB inline) |
-| **`>= 2` tìm kiếm, outline, cắt đoạn, hoặc `git diff` chia quota** | **`cm_read`** (`readOnlyHint: true`, không `exec`) | Schema phẳng chỉ đọc 100%; an toàn cho Plan Mode, auto-allow & model nhỏ |
+| **Bản đồ call-tree, tìm `callers:<sym>`, `handoff:<task>`, `stale`/`lint`/`memory`** | **`cm_read(op="map", ...)`** (`readOnlyHint: true`) | Bản đồ MemIR v1.1 thuần ASCII (`<= 8.8 KB`), `0` ghi đĩa, `0` exec |
+| **`>= 2` tìm kiếm, outline, cắt lát hàm/dòng, hoặc `git diff` chia quota** | **`cm_read`** (`readOnlyHint: true`, không `exec`) | Schema phẳng chỉ đọc 100%; an toàn cho Plan Mode, auto-allow & model nhỏ |
 | **`>= 2` hunk/file trong 1 lượt, hoặc sửa + `verify`** | `py_exec`: `apply_edits`, `undo_edits` | Cú pháp `old`/`new` linh hoạt, atomic hoặc `best_effort=True`, tự căn indent |
 | **`>= 2` lệnh build/lint/test hoặc chạy gói trong `.venv`** | `py_exec`: `run_checks`, `use_venv`, `venv_exec` | Chạy song song, tự nhận `.venv` gần nhất, diệt sạch cây tiến trình khi timeout |
 | **Xóa RAM cũ + chạy code mới trong 1 lượt** | `py_exec(..., reset=True)` (hoặc `py_reset`) | Dọn biến cũ mà không mất thêm 1 vòng gọi tool |
@@ -246,7 +290,9 @@ Thử nghiệm đối chứng A/B khép kín khi dựng **2 dự án đa module 
 4. **Kiểm tra song song & Tự nhận `.venv` (`run_checks`, `use_venv`, `venv_exec`)**
    - `run_checks(..., use_venv=True)` tự dò `.venv`/`venv` gần nhất, đưa `Scripts`/`bin` lên đầu `PATH` (kể cả khi unwrap binary trực tiếp trên Windows), xóa ANSI và diệt cả cây tiến trình con (`taskkill /F /T` / `os.killpg`) khi timeout.
    - `use_venv(path)` bật `PATH`/`VIRTUAL_ENV` và kiểm tra khớp Python minor trước khi nạp `site-packages`; `venv_exec(code, venv=...)` chạy thẳng bằng binary Python trong `.venv` (an toàn tuyệt đối với gói C-extension).
-5. **RAM sống, Hot-Reload & Chống tràn Spill (`state`, `grep_out`, `read_json`, `tree`, `strip_ansi`)**
+5. **Bản đồ MemIR v1.1, Callers, Handoff, Bộ nhớ phiên & Bộ dịch chọn lọc (`repo_map`, `slice_symbol`, `find_symbol_callers`, `update_map_summaries`, `pack_handoff`, `lint_symbol_names`, `apply_memory_delta`, `compile_ir`)**
+   - Tích hợp trọn vẹn chuẩn IR 2 chiều ngay trong `cm_read(op="map"|"slices")` và nạp sẵn trong `py_exec` (chi tiết ngay bên dưới).
+6. **RAM sống, Hot-Reload & Chống tràn Spill (`state`, `grep_out`, `read_json`, `tree`, `strip_ansi`)**
    - Biến và module giữ nguyên qua nhiều lượt; mọi file `.py` cục bộ **và chính `cm_helpers.py`** tự hot-reload khi sửa mà không mất biến RAM.
    - Ngân sách chung `8,800 B` UTF-8 cho `stdout + stderr + value` đảm bảo 0 spill, bản gốc lưu nguyên trong `_last_out` / `_last_err` (lọc lại bằng `grep_out(...)`).
 
@@ -281,23 +327,79 @@ print(run_checks(["pytest -q", "ruff check ."]))
 
 ---
 
+## MemIR v1.1 — Chuẩn IR Dự Án 2 Chiều & RepoMap
+
+**MemIR** (`memir/`) là chuẩn lõi nén ngữ cảnh **Dual-Use Tokenizer-Native Project IR** 0 dependency, tích hợp sẵn trong `CodeModeAgy` (`cm_read` + `py_exec` + `cm_helpers.py`) và chạy được độc lập qua `memir/server.py` (`ir_read` + `ir_write`) hoặc `python -m memir`.
+
+- **Ngữ pháp thuần ASCII 1-token (0 ký tự hộp Unicode):** Dùng `F`, `fn`, `cls`, `route`, `T`, `UI`, `<` (người gọi), `>` (hàm được gọi), `!RULE`, `!DONE`, `!BUG`, `!NEXT` và delta `~ / + / -`, đồng thời **giữ nguyên tên hàm/file/route thật** để LLM không phải dịch ngược khi sửa code.
+- **Nén động 3 mức Zero-Spill (`<= 8,800 B`):**
+  - **LOD 0 (Toàn dự án):** Cây nhóm/file kèm số dòng + các hàm trung tâm xếp hạng theo `in_degree * 2 + out_degree`.
+  - **LOD 1 (Vùng/Truy vấn):** Chi tiết symbol trong thư mục chỉ định hoặc lân cận 1-hop (`< callers` / `> callees`) quanh từ khóa.
+  - **LOD 2 (Delta):** Chỉ xuất dòng thay đổi `~ / + / -` kể từ `.memir/snapshot.json` trước đó.
+- **Tier-1 Static Extractor (0 token) + Tier-2 Hash Cache & Bộ nhớ phiên (`.memir/`):**
+  - Python dùng `ast` thật; JS/TS/MJS, Go, Rust, SQL/Prisma, OpenAPI, Luau/Lua, C-like dùng scanner tôn trọng `.gitignore`, sinh mã chuẩn `<mod>:<Class.func>` cắt lát trực tiếp qua `cm_read(op="slices", ranges=["mod:Class.func"])`.
+  - `.memir/cache.json` lưu tóm tắt điện tín theo `body_sha1` từng hàm (tự gắn `[stale]` khi code đổi); `.memir/memory.ir` lưu `!RULE`/`!DECISION`/`!DONE`/`!BUG`/`!NEXT`; `pack_handoff(task)` đóng gói LOD 0/1 + quy tắc + thân hàm ngắn cho subagent hoặc khôi phục sau `/compact`.
+- **Bộ dịch sinh code có chọn lọc (`TranslatorAdapter`):** Dịch `T ...` và `route ...` (`data_api`: SQL, Python dataclass, TypeScript interface, khung router & test; `scene_ci`: mẫu SDK domain riêng) với mặc định `dry_run=True`, ghi nguyên tử, khóa path traversal và **giữ nguyên 100% logic người dùng viết tay ngoài vùng `// @memir:begin` .. `// @memir:end`**.
+- **Chuẩn đặt tên `<verb>_<entity>`:** `pattern="lint"` (`lint_symbol_names()`) cảnh báo các tên hàm mơ hồ (`handle`, `process`, `helper`, `utils`) để truy vấn 1 phát trúng ngay.
+
+```text
+@proj myapp | stack:py,sqlite | profile:web
+F src/auth.py (4 sym, 118L) | token verify & session guard
+  fn auth:verify_token(tok, secret) L14-48 < api:handle_login > crypto:hmac_check | verify signed jwt
+  route POST /v1/login L52-84 > auth:verify_token, db:load_user | issue session token
+T users(id int pk, email text unique, role text)
+!RULE never log raw bearer tokens
+!NEXT add rate limit to POST /v1/login
+```
+
+<details>
+<summary><b>Cách gọi MemIR qua <code>cm_read</code>, <code>cm_helpers.py</code> CLI hoặc <code>memir</code> độc lập</b></summary>
+
+```python
+# Qua CodeModeAgy cm_read (chỉ đọc tĩnh 100%, không exec)
+cm_read(op="map", cwd="/repo")                                 # Bản đồ LOD 0 toàn dự án
+cm_read(op="map", cwd="/repo", pattern="callers:verify_token") # Tìm chính xác file:line gọi hàm
+cm_read(op="map", cwd="/repo", pattern="handoff:fix jwt bug")  # Đóng gói ngữ cảnh bàn giao subagent
+cm_read(op="map", cwd="/repo", pattern="stale")                # stale / lint / memory / delta
+cm_read(op="slices", cwd="/repo", ranges=["auth:verify_token", "api:handle_login"])
+```
+
+```bash
+# Qua Sandbox CLI đi kèm plugin CodeModeAgy
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --callers verify_token
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --handoff "fix jwt bug"
+
+# Qua CLI / MCP server MemIR độc lập
+python -m memir --cwd /repo map
+python -m memir --cwd /repo compile --adapter data_api --target-dir gen --dry-run
+python -u /path/to/CodeModeAgy/memir/server.py   # MCP độc lập ir_read (1,010B) + ir_write (941B)
+```
+
+</details>
+
+---
+
 ## Hỗ trợ `/swarm` & Terminal Sandbox CLI
 
-`CodeModeAgy v1.0.1` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
+`CodeModeAgy v1.1.0` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
 
 1. **Pool 16 phiên song song có LRU tự dọn (`server.py`):** Tối đa 16 worker chạy đồng thời trên tiến trình Python độc lập; khi đầy sẽ tự dọn phiên rảnh cũ nhất thay vì báo lỗi `Too many active sessions`.
 2. **Tự cô lập khi đụng độ trên `default`:** Ngay cả khi 2 worker Swarm quên truyền `session="<tên>"` và gọi `py_exec` cùng lúc từ 2 worktree khác nhau, `server.py` tự tách worker thứ 2 sang phiên `wt_<worktree>` — không khóa lẫn nhau và không bao giờ ghi đè `cwd`/RAM.
 3. **Tự nhận diện Swarm Worktree (`session_start.py`):** Phát hiện git worktree (file `.git`) và gắn sẵn dòng `Swarm worktree: <name> (pass session='<name>' + cwd on py_exec for parallel isolation)` ngay đầu phiên.
-4. **CLI khép kín ngay trong thư mục Plugin (`~/.gemini/config/plugins/code-mode/cm_helpers.py`):** `--write` copy luôn `cm_helpers.py` và `session_start.py` vào thư mục plugin chính thức, giúp subagent Swarm hoặc terminal bật Sandbox vẫn dùng trọn bộ công cụ ngay cả khi MCP tắt:
+4. **CLI khép kín ngay trong thư mục Plugin (`~/.gemini/config/plugins/code-mode/cm_helpers.py`):** `--write` copy luôn `cm_helpers.py`, `session_start.py` và `memir/` vào thư mục plugin chính thức, giúp subagent Swarm hoặc terminal bật Sandbox vẫn dùng trọn bộ công cụ ngay cả khi MCP tắt:
 
 ```bash
+# Bản đồ MemIR ASCII, truy vết callers và đóng gói handoff
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --callers verify_token
+python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo map --handoff "refactor auth"
+
 # Trích xuất outline ký hiệu
 python ~/.gemini/config/plugins/code-mode/cm_helpers.py outline src/app.py src/service.ts
 
 # Tìm kiếm gom lô (hỗ trợ --cwd và --stdin tránh lỗi escape ngoặc shell)
 echo '[{"type":"text","pattern":"TODO"}]' | python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo search --stdin
 
-# Đọc đoạn dòng (JSON hoặc viết gọn path:start-end)
+# Đọc đoạn dòng hoặc mã hàm chuẩn (path:start-end hoặc mod:Class.fn)
 python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo slices src/app.py:1-40,120-150
 
 # Sửa nhiều file atomic từ stdin
@@ -360,7 +462,7 @@ Antigravity áp hạn mức token chung (`customization_budget`) cho tổng skil
 <details>
 <summary><b>Đánh đổi kiến trúc (Trade-offs): <code>cm_read + py_exec</code> khác gì so với server thuần multi-tool tĩnh?</b></summary>
 
-- **Thao tác chỉ đọc (`cm_read`)** dùng JSON Schema tĩnh phẳng không `exec()` (`readOnlyHint: true`) $\rightarrow$ host có thể tự động cho phép `cm_read` trong khi hỏi duyệt `py_exec`, model nhỏ không cần sinh Python khi khám phá code, và cờ `--readonly` khóa chỉ đọc cứng 100% ở tầng MCP.
+- **Thao tác chỉ đọc (`cm_read`)** dùng JSON Schema tĩnh phẳng không `exec()` (`readOnlyHint: true`) → host có thể tự động cho phép `cm_read` trong khi hỏi duyệt `py_exec`, model nhỏ không cần sinh Python khi khám phá code, và cờ `--readonly` khóa chỉ đọc cứng 100% ở tầng MCP.
 - **Thao tác ghi & tính toán (`py_exec`)** dùng chung 1 cửa thực thi Python thay vì tách riêng từng quyền giữa sửa file và chạy shell. Nếu môi trường của bạn bắt buộc duyệt từng hunk trên giao diện `edit_file` gốc hoặc tách quyền ghi/shell độc lập ở tầng host, hãy bật `--readonly` để mọi thao tác đọc chạy qua `cm_read` còn mọi thao tác ghi giữ nguyên trên `edit_file` / `run_command` gốc.
 
 </details>
@@ -368,7 +470,7 @@ Antigravity áp hạn mức token chung (`customization_budget`) cho tổng skil
 <details>
 <summary><b>Tại sao dùng 3 tool (<code>cm_read</code> + <code>py_exec</code> + <code>py_reset</code>) thay vì tách 5+ MCP tool rời?</b></summary>
 
-Đóng gói 18 helper trong 1 phiên Python sống giúp giảm dung lượng schema mỗi lượt LLM **~4 lần** (`1,317 B` so với `5,222 B`), giữ `py_exec` dưới ngưỡng `1,280 B` Eager của Antigravity, tránh hoàn toàn lỗi hỏng mảng JSON lồng nhau khi chạy Lazy, và cho phép gộp tìm kiếm + phân tích + sửa nhiều file + verify vào 1 lượt gọi duy nhất trong khi giữ dữ liệu trung gian trên RAM.
+Đóng gói 26 helper (cùng trọn bộ lõi MemIR v1.1 RepoMap) trong 3 tool schema phẳng giúp giảm dung lượng schema mỗi lượt LLM **~1.9 lần** (`2,779 B` so với `5,222 B`, hoặc `1,171 B` ở `--readonly`), giữ mọi tool dưới ngưỡng `1,280 B` Eager của Antigravity, tránh hoàn toàn lỗi hỏng mảng JSON lồng nhau khi chạy Lazy, và cho phép gộp bản đồ call-graph + tìm kiếm + phân tích + sửa nhiều file + verify vào 1 lượt gọi duy nhất trong khi giữ dữ liệu trung gian trên RAM.
 
 </details>
 
@@ -410,14 +512,20 @@ Mỗi worker truyền `session="<tên-worker>"` (được `SessionStart` gợi �
 ## Phát triển & Kiểm thử
 
 ```bash
-# Chạy trọn bộ 32 nhóm test MCP JSON-RPC, Swarm, .venv, diff và sandbox CLI
+# Chạy trọn bộ 38 nhóm test MCP JSON-RPC, Swarm, .venv, diff và sandbox CLI
 python -u test_client.py
+
+# Chạy bộ 8 nhóm test MemIR v1.1 (call-graph, hash cache, handoff, bộ dịch & MCP)
+python -u tests/test_memir.py
+
+# Chạy micro-benchmark tốc độ & tỷ lệ nén MemIR trên repo bất kỳ
+python -u benchmarks/bench_memir.py /path/to/repo
 
 # Kiểm tra cài đặt cục bộ, ngân sách schema, sandbox CLI và handshake sống
 python -u install_antigravity.py --doctor
 ```
 
-GitHub Actions CI tự động kiểm thử mọi lần push trên **ma trận 6 môi trường** (`ubuntu-latest`, `macos-latest`, `windows-latest` × Python `3.10` & `3.12`), chạy cả `test_client.py` lẫn `install_antigravity.py --write && --doctor`.
+GitHub Actions CI tự động kiểm thử mọi lần push trên **ma trận 5 môi trường** (`ubuntu-latest` & `windows-latest` × Python `3.10` & `3.12`, cùng `macos-latest` × Python `3.12`), chạy đủ `test_client.py`, `tests/test_memir.py` và `install_antigravity.py --write && --doctor`.
 
 ## Giấy phép
 
