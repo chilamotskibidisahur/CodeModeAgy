@@ -17,7 +17,7 @@ from .cache import (
     save_snapshot,
     update_cache,
 )
-from .callgraph import build_callgraph, read_slice_text, resolve_slice_target
+from .callgraph import build_callgraph, find_caller_sites, read_slice_text, read_slices_batch, resolve_slice_target
 from .extractor import clear_parse_cache, detect_stack_and_profile, discover_files, extract_file
 from .handoff import lint_symbol_names, pack_handoff
 from .memory import apply_memory_delta, load_memory, render_memory
@@ -33,7 +33,7 @@ from .syntax import (
 )
 from .translators import CompileResult, TranslatorAdapter, compile_ir, get_adapter, list_adapters, register_adapter
 
-__version__ = "1.0.0"
+__version__ = "1.1.0"
 
 
 def extract_project(root: str = ".") -> Tuple[IRDocument, Dict[str, IRSymbol]]:
@@ -87,9 +87,21 @@ def repo_map(
 
 
 def slice_target(root: str, target: str, max_lines: int = 120, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """Read exact body by canonical symbol ID ('mod:Class.func') or 'file:start-end'."""
+    """Read exact body for one or comma-separated canonical symbol IDs ('mod:Class.func') or 'file:start-end'."""
     _, by_id = extract_project(root)
-    return slice_utf8_bytes(read_slice_text(root, target, by_id, max_lines=max_lines), max_chars)
+    return read_slices_batch(root, [target], by_id, max_lines=max_lines, max_chars=max_chars)
+
+
+def slice_targets(root: str, targets: Sequence[str], max_lines: int = 120, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Read multiple symbol IDs or file:L1-L2 ranges in a single zero-spill call."""
+    _, by_id = extract_project(root)
+    return read_slices_batch(root, list(targets), by_id, max_lines=max_lines, max_chars=max_chars)
+
+
+def find_callers(root: str, target: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:
+    """Find exact caller files, line numbers, enclosing symbols, and snippets for target."""
+    doc, by_id = extract_project(root)
+    return find_caller_sites(root, doc.files, by_id, target=target, max_chars=max_chars)
 
 
 def render_delta(root: str = ".", max_chars: int = DEFAULT_MAX_CHARS) -> str:
@@ -115,9 +127,9 @@ def update_map_summaries(
     return update_cache(root, doc, summaries=summaries, file_summaries=file_summaries, prune=prune, dry_run=dry_run)
 
 
-def build_handoff(root: str = ".", task: str = "", max_chars: int = 6000) -> str:
+def build_handoff(root: str = ".", task: str = "", max_chars: int = 6000, inline_top: int = 2) -> str:
     doc, _ = extract_project(root)
-    return pack_handoff(doc, task=task, max_chars=max_chars)
+    return pack_handoff(doc, task=task, max_chars=max_chars, root=os.path.abspath(root), inline_top=inline_top)
 
 
 def check_stale(root: str = ".", paths: Optional[Sequence[str]] = None, max_chars: int = DEFAULT_MAX_CHARS) -> str:

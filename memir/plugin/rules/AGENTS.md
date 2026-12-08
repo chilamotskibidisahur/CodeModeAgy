@@ -6,9 +6,10 @@
 
 | Task | Tool & Call |
 |---|---|
-| Understand unfamiliar repo (1 shot) | `ir_read(op="map", cwd="<repo>", lod=0)` |
-| Trace a feature / impact (`< callers`, `> callees`) | `ir_read(op="map", cwd="<repo>", target="<keyword_or_mod:sym>", lod=1)` |
-| Inspect exact function body without line math | `ir_read(op="slice", cwd="<repo>", target="<mod>:<Class.func>")` |
+| Understand unfamiliar repo (`>=15` files; on tiny `<=8`-file repos parallel `read_file` is faster) | `ir_read(op="map", cwd="<repo>", lod=0)` |
+| Find exact caller files & line numbers (`@L..`) | `ir_read(op="callers", cwd="<repo>", target="<sym_or_mod:sym>")` |
+| Trace a feature / 1-hop neighborhood (`< callers`, `> callees`) | `ir_read(op="map", cwd="<repo>", target="<keyword_or_mod:sym>", lod=1)` |
+| Inspect 1 or multiple function bodies in 1 call | `ir_read(op="slice", cwd="<repo>", target="mod:fn1,mod:fn2")` or `paths=[...]` |
 | Prepare subagent brief or post-`/compact` resume | `ir_read(op="handoff", cwd="<repo>", target="<task>", max_chars=6000)` |
 | Check what changed since last checkpoint | `ir_read(op="delta", cwd="<repo>")` (after `ir_write(op="snapshot")`) |
 | Find undocumented/changed hot functions | `ir_read(op="stale", cwd="<repo>")` -> enrich via `ir_write(op="cache")` |

@@ -483,7 +483,7 @@ CM_READ_TOOL = {
     "description": (
         "Static READ-ONLY tool (0 exec/writes; Plan Mode safe). "
         "op: search (pattern/patterns), outline (paths), slices (ranges ['f:1-40'] or ['mod:Class.fn']), "
-        "diff (rev,paths,staged,stat_only), map (ASCII MemIR tree; pattern=query|stale|lint|memory|delta|handoff:<task>)."
+        "diff (rev,paths,staged,stat_only), map (ASCII MemIR; pattern=query|callers:<sym>|stale|lint|memory|delta|handoff:<task>)."
     ),
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     "inputSchema": {
@@ -820,6 +820,8 @@ def do_cm_read(args):
                 out = cm_helpers.render_memir_delta(root=work_dir, max_chars=cap)
             elif low_pat.startswith("handoff:"):
                 out = cm_helpers.pack_handoff(task=pat[8:].strip(), root=work_dir, max_chars=min(cap, 6000))
+            elif low_pat.startswith("callers:"):
+                out = cm_helpers.find_symbol_callers(target=pat[8:].strip(), root=work_dir, max_chars=cap)
             else:
                 out = cm_helpers.repo_map(
                     root=work_dir,

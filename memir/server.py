@@ -33,17 +33,17 @@ IR_READ_TOOL = {
     "name": "ir_read",
     "description": (
         "Static READ-ONLY MemIR tool (0 disk writes, 0 exec; Plan Mode safe). "
-        "op: map (LOD 0/1 ASCII tree), slice (target 'mod:Class.func' or 'f:1-40'), "
-        "memory, handoff (target=task), stale, lint, delta (LOD 2)."
+        "op: map (LOD 0/1 ASCII tree), slice (1 or comma/paths targets 'mod:Class.fn'), "
+        "callers (exact file:line sites), memory, handoff (target=task), stale, lint, delta (LOD 2)."
     ),
     "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False},
     "inputSchema": {
         "type": "object",
         "properties": {
-            "op": {"type": "string", "enum": ["map", "slice", "memory", "handoff", "stale", "lint", "delta"]},
+            "op": {"type": "string", "enum": ["map", "slice", "callers", "memory", "handoff", "stale", "lint", "delta"]},
             "cwd": {"type": "string", "description": "Workspace root dir."},
-            "paths": {"type": "array", "items": {"type": "string"}, "description": "Optional subpath filters."},
-            "target": {"type": "string", "description": "Symbol ID, file:L1-L2, query, or handoff task."},
+            "paths": {"type": "array", "items": {"type": "string"}, "description": "Subpaths or multi-slice targets."},
+            "target": {"type": "string", "description": "Symbol ID(s), file:L1-L2, query, or handoff task."},
             "lod": {"type": "integer", "description": "0=overview, 1=scoped/1-hop, 2=delta."},
             "files_only": {"type": "boolean", "description": "File/dir summary mode."},
             "max_chars": {"type": "integer", "description": "UTF-8 cap (<=8800)."},
@@ -128,9 +128,16 @@ def do_ir_read(args: dict) -> dict:
             )
             return _text_result(out)
         if op == "slice":
+            targets = list(paths or [])
+            if target:
+                targets.insert(0, target)
+            if not targets:
+                return _text_result("op='slice' requires 'target' or 'paths' (e.g. 'mod:Class.func' or 'src/a.py:1-40').", True)
+            return _text_result(memir.slice_targets(work_dir, targets, max_chars=max_chars))
+        if op == "callers":
             if not target:
-                return _text_result("op='slice' requires 'target' (e.g. 'mod:Class.func' or 'src/a.py:1-40').", True)
-            return _text_result(memir.slice_target(work_dir, target, max_chars=max_chars))
+                return _text_result("op='callers' requires 'target' (symbol name or canonical ID).", True)
+            return _text_result(memir.find_callers(work_dir, target, max_chars=max_chars))
         if op == "memory":
             items = memir.load_memory(work_dir)
             return _text_result(memir.render_memory(items).rstrip("\n"))

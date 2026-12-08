@@ -171,41 +171,44 @@ def _py_format_args(args: ast.arguments) -> str:
     return ",".join(out[:6]) + (",..." if len(out) > 6 else "")
 
 
-def _py_extract_calls(node: ast.AST) -> List[str]:
+def _py_scan_fn(node: ast.AST, name: str, need_hint: bool) -> Tuple[List[str], str]:
+    """Single-pass AST scan collecting unique outgoing calls + optional zero-token auto-hint."""
     calls: List[str] = []
+    seen_calls = set()
+    has_raise = False
+    cues: List[str] = []
     for sub in ast.walk(node):
         if isinstance(sub, ast.Call):
             dn = _py_dotted_name(sub.func)
             if dn:
-                calls.append(dn)
-    return calls
+                if dn not in seen_calls:
+                    seen_calls.add(dn)
+                    calls.append(dn)
+                if need_hint and len(cues) < 2:
+                    low = dn.lower()
+                    if any(k in low for k in ("open", "write_text", "replace", "json.dump")):
+                        if "writes file" not in cues:
+                            cues.append("writes file")
+                    elif any(k in low for k in ("read_text", "json.load")):
+                        if "reads file" not in cues:
+                            cues.append("reads file")
+                    elif any(k in low for k in ("urlopen", "request", "http")):
+                        if "http call" not in cues:
+                            cues.append("http call")
+                    elif any(k in low for k in ("subprocess", "popen")):
+                        if "runs subprocess" not in cues:
+                            cues.append("runs subprocess")
+        elif need_hint and not has_raise and isinstance(sub, ast.Raise):
+            has_raise = True
 
-
-def _py_auto_hint(node: ast.AST, name: str) -> str:
-    """Zero-token telegraphic fallback hint from AST cues."""
-    cues: List[str] = []
-    for sub in ast.walk(node):
-        if isinstance(sub, ast.Raise):
-            cues.append("validates/raises")
-            break
-    for sub in ast.walk(node):
-        if isinstance(sub, ast.Call):
-            dn = _py_dotted_name(sub.func)
-            low = dn.lower()
-            if any(k in low for k in ("open", "write_text", "replace", "json.dump")):
-                cues.append("writes file")
-            elif any(k in low for k in ("read_text", "json.load")):
-                cues.append("reads file")
-            elif any(k in low for k in ("urlopen", "request", "http")):
-                cues.append("http call")
-            elif any(k in low for k in ("subprocess", "popen")):
-                cues.append("runs subprocess")
-    uniq = list(dict.fromkeys(cues))[:2]
-    if uniq:
-        return ", ".join(uniq)
-    # Turn snake_case name into short readable phrase if descriptive
+    if not need_hint:
+        return calls, ""
+    if has_raise and "validates/raises" not in cues:
+        cues.insert(0, "validates/raises")
+    if cues:
+        return calls, ", ".join(cues[:2])
     parts = [p for p in name.lstrip("_").split("_") if p]
-    return " ".join(parts[:4]) if len(parts) >= 2 else ""
+    return calls, (" ".join(parts[:4]) if len(parts) >= 2 else "")
 
 
 def _extract_python(rel_path: str, text: str) -> IRFile:
@@ -226,8 +229,8 @@ def _extract_python(rel_path: str, text: str) -> IRFile:
     if mod_doc:
         irf.file_summary = telegraphic(mod_doc, max_words=12)
 
-    # Imports
-    for node in ast.walk(tree):
+    # Imports (top-level fast scan; avoids full-tree ast.walk)
+    for node in tree.body:
         if isinstance(node, ast.Import):
             for alias in node.names:
                 irf.imports.append(alias.name)
@@ -287,7 +290,7 @@ def _extract_python(rel_path: str, text: str) -> IRFile:
                 fstart = fn.lineno
                 fend = getattr(fn, "end_lineno", fstart)
                 fdoc = ast.get_docstring(fn) or ""
-                fcalls = _py_extract_calls(fn)
+                fcalls, fhint = _py_scan_fn(fn, fn.name, need_hint=not fdoc)
                 local_k = "%s.%s" % (node.name, fn.name)
                 sym = IRSymbol(
                     sym_id="",
@@ -300,7 +303,7 @@ def _extract_python(rel_path: str, text: str) -> IRFile:
                     end_line=fend,
                     args=_py_format_args(fn.args),
                     docstring=telegraphic(fdoc, max_words=12),
-                    auto_hint="" if fdoc else _py_auto_hint(fn, fn.name),
+                    auto_hint=fhint,
                     body_sha1=_sha1_lines(lines[fstart - 1:fend]),
                     raw_calls=fcalls,
                 )
@@ -311,7 +314,7 @@ def _extract_python(rel_path: str, text: str) -> IRFile:
             fstart = node.lineno
             fend = getattr(node, "end_lineno", fstart)
             fdoc = ast.get_docstring(node) or ""
-            fcalls = _py_extract_calls(node)
+            fcalls, fhint = _py_scan_fn(node, node.name, need_hint=not fdoc)
             sym = IRSymbol(
                 sym_id="",
                 local_key=node.name,
@@ -323,7 +326,7 @@ def _extract_python(rel_path: str, text: str) -> IRFile:
                 end_line=fend,
                 args=_py_format_args(node.args),
                 docstring=telegraphic(fdoc, max_words=12),
-                auto_hint="" if fdoc else _py_auto_hint(node, node.name),
+                auto_hint=fhint,
                 body_sha1=_sha1_lines(lines[fstart - 1:fend]),
                 raw_calls=fcalls,
             )
@@ -375,7 +378,7 @@ def _py_extract_routes_from_fn(fn: ast.AST, handler_key: str, rel_path: str, lin
 # ---------------------------------------------------------------------------
 # Lexical Multi-Language Extractors (JS/TS, Luau/Lua, SQL/Prisma, OpenAPI, C-like)
 # ---------------------------------------------------------------------------
-_CALL_TOKEN_RE = re.compile(r"\b([A-Za-z_]\w*(?:\.[A-Za-z_]\w*)?)\s*\(")
+_CALL_TOKEN_RE = re.compile(r"\b([A-Za-z_]\w*(?:[.:][A-Za-z_]\w*)?)\s*\(")
 _JS_IMPORT_RE = re.compile(r"""(?:import\s+.*?from\s+["']([^"']+)["']|require\(\s*["']([^"']+)["']\s*\))""")
 _JS_ENV_RE = re.compile(r"\bprocess\.env\.([A-Z][A-Z0-9_]+)\b")
 _JS_CLASS_RE = re.compile(r"^\s*(?:export\s+(?:default\s+)?)?class\s+([A-Za-z_]\w*)(?:\s+extends\s+([A-Za-z_]\w*))?")
@@ -457,16 +460,25 @@ def _find_brace_end(lines: List[str], start_idx: int) -> int:
 
 
 def _extract_calls_from_lines(body_lines: List[str]) -> List[str]:
+    """Fast single-pass C-level regex call extractor (supports dot and Luau colon calls)."""
+    if not body_lines:
+        return []
+    code_only = [
+        ln for ln in body_lines
+        if ln and ln.lstrip()[:2] not in ("//", "--", "/*") and not ln.lstrip().startswith(("#", "*"))
+    ]
+    if not code_only:
+        return []
+    seen = set()
     calls: List[str] = []
-    for ln in body_lines:
-        s = ln.strip()
-        if s.startswith(("//", "--", "#", "/*", "*")):
+    for tok in _CALL_TOKEN_RE.findall("\n".join(code_only)):
+        norm = tok.replace(":", ".")
+        if norm in seen:
             continue
-        for m in _CALL_TOKEN_RE.finditer(ln):
-            tok = m.group(1)
-            head = tok.split(".")[0]
-            if head not in _JS_KEYWORDS:
-                calls.append(tok)
+        head = norm.split(".", 1)[0]
+        if head not in _JS_KEYWORDS:
+            seen.add(norm)
+            calls.append(norm)
     return calls
 
 
@@ -594,7 +606,17 @@ def _extract_lua(rel_path: str, text: str, lang: str) -> IRFile:
 
     for di, (idx, raw_name, fargs) in enumerate(decls):
         nxt = decls[di + 1][0] if di + 1 < len(decls) else len(lines)
+        decl_ln = lines[idx]
+        decl_indent = len(decl_ln) - len(decl_ln.lstrip(" \t"))
         fend = max(idx + 1, nxt)
+        for j in range(idx + 1, nxt):
+            ln_j = lines[j]
+            s_j = ln_j.strip()
+            if s_j == "end" or s_j.startswith("end ") or s_j.startswith("end--") or s_j.startswith("end)") or s_j.startswith("end,"):
+                ind_j = len(ln_j) - len(ln_j.lstrip(" \t"))
+                if ind_j <= decl_indent:
+                    fend = j + 1
+                    break
         body = lines[idx:fend]
         doc = _leading_doc_comment(lines, idx, lang=lang)
         if ":" in raw_name:

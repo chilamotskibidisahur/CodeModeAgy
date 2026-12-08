@@ -290,7 +290,10 @@ def format_env_line(ev: IREnv) -> str:
 
 
 def format_file_header(f: IRFile, include_hot_preview: bool = False) -> str:
-    base = "F %s (%d sym)" % (f.rel_path, len(f.symbols))
+    if f.line_count > 0:
+        base = "F %s (%d sym, %dL)" % (f.rel_path, len(f.symbols), f.line_count)
+    else:
+        base = "F %s (%d sym)" % (f.rel_path, len(f.symbols))
     if include_hot_preview and f.symbols:
         top = sorted(f.symbols, key=lambda s: (-s.hotness, s.start_line))[:3]
         base += " [" + ",".join(s.name for s in top) + "]"

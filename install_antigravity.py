@@ -361,10 +361,14 @@ def install_plugin(pref_mode="auto", effective_mode="eager", server_mode="split"
     # Terminal Sandbox & Swarm subagents can invoke the CLI & hook from ~/.gemini/config/plugins/code-mode/.
     plugin_helpers = os.path.join(PLUGIN_DIR, "cm_helpers.py")
     plugin_hook_script = os.path.join(PLUGIN_DIR, "session_start.py")
+    memir_src = os.path.join(BASE, "memir")
+    plugin_memir = os.path.join(PLUGIN_DIR, "memir")
     if os.path.isfile(HELPERS):
         shutil.copy2(HELPERS, plugin_helpers)
     if os.path.isfile(SESSION_START):
         shutil.copy2(SESSION_START, plugin_hook_script)
+    if os.path.isdir(memir_src):
+        shutil.copytree(memir_src, plugin_memir, dirs_exist_ok=True, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
     # Use bare `python` when available on PATH so hooks.json works identically in CMD, PowerShell, and Git Bash.
     if shutil.which("python"):
         py_cmd = "python"

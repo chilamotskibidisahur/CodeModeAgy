@@ -30,10 +30,14 @@ def main(argv: Optional[List[str]] = None) -> int:
     pm.add_argument("--export-md", default=None)
     pm.add_argument("paths", nargs="*")
 
-    ps = sub.add_parser("slice", help="Read symbol body by canonical ID or file:L1-L2")
-    ps.add_argument("target")
+    ps = sub.add_parser("slice", help="Read one or more symbol bodies by canonical ID or file:L1-L2")
+    ps.add_argument("targets", nargs="+")
     ps.add_argument("--max-lines", type=int, default=120)
     ps.add_argument("--max-chars", type=int, default=memir.DEFAULT_MAX_CHARS)
+
+    pcal = sub.add_parser("callers", help="Find exact caller files, line numbers, and snippets")
+    pcal.add_argument("target")
+    pcal.add_argument("--max-chars", type=int, default=memir.DEFAULT_MAX_CHARS)
 
     pst = sub.add_parser("stale", help="List stale or undocumented symbols ranked by hotness")
     pst.add_argument("--max-chars", type=int, default=memir.DEFAULT_MAX_CHARS)
@@ -93,7 +97,11 @@ def main(argv: Optional[List[str]] = None) -> int:
         return 0
 
     if args.cmd == "slice":
-        print(memir.slice_target(cwd, args.target, max_lines=args.max_lines, max_chars=args.max_chars))
+        print(memir.slice_targets(cwd, args.targets, max_lines=args.max_lines, max_chars=args.max_chars))
+        return 0
+
+    if args.cmd == "callers":
+        print(memir.find_callers(cwd, args.target, max_chars=args.max_chars))
         return 0
 
     if args.cmd == "stale":

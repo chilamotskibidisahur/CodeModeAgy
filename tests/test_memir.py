@@ -454,8 +454,48 @@ end
             csl = cp.rpc("tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": str(self.repo), "ranges": ["engine:OrderEngine.create_order"]}})["result"]
             self.assertFalse(csl["isError"])
             self.assertIn("def create_order", csl["content"][0]["text"])
+            ccal = cp.rpc("tools/call", {"name": "cm_read", "arguments": {"op": "map", "cwd": str(self.repo), "pattern": "callers:save_record"}})["result"]
+            self.assertFalse(ccal["isError"])
+            self.assertIn("callers save_record", ccal["content"][0]["text"])
+            self.assertIn("src/core/engine.py:", ccal["content"][0]["text"])
         finally:
             cp.close()
+
+    def test_08_v11_multi_slice_callers_line_counts_and_inline_handoff(self):
+        self._seed_polyglot_repo()
+        ir = memir.repo_map(str(self.repo), lod=0)
+        # File headers include exact total line count (e.g. "L)")
+        self.assertRegex(ir, r"F src/core/engine\.py \(\d+ sym, \d+L\)")
+
+        # Exact caller sites with file:line and enclosing symbol
+        cal = memir.find_callers(str(self.repo), "save_record")
+        self.assertIn("callers save_record (1 files [1 prod], 2 sites):", cal)
+        self.assertIn("src/core/engine.py:", cal)
+        self.assertIn("[engine:OrderEngine.create_order]", cal)
+
+        # Multi-target batch slicing in 1 call (comma-separated and list)
+        batch = memir.slice_target(str(self.repo), "engine:OrderEngine.create_order,api/utils:parse_request_id")
+        self.assertIn("def create_order", batch)
+        self.assertIn("def parse_request_id", batch)
+
+        # Smart inline short body + caller sites in pack_handoff
+        ho = memir.build_handoff(str(self.repo), task="Inspect create_order and save_record callers", max_chars=4500)
+        self.assertLessEqual(len(ho.encode("utf-8")), 4500)
+        self.assertIn("def create_order", ho)
+        self.assertIn("callers save_record", ho)
+
+        # Live MCP ir_read op='callers' and multi-target op='slice'
+        mp = _McpProc(ROOT / "memir" / "server.py")
+        try:
+            rc = mp.rpc("tools/call", {"name": "ir_read", "arguments": {"op": "callers", "cwd": str(self.repo), "target": "save_record"}})["result"]
+            self.assertFalse(rc["isError"])
+            self.assertIn("src/core/engine.py:", rc["content"][0]["text"])
+            rs = mp.rpc("tools/call", {"name": "ir_read", "arguments": {"op": "slice", "cwd": str(self.repo), "paths": ["engine:OrderEngine.create_order", "api/utils:parse_request_id"]}})["result"]
+            self.assertFalse(rs["isError"])
+            self.assertIn("def create_order", rs["content"][0]["text"])
+            self.assertIn("def parse_request_id", rs["content"][0]["text"])
+        finally:
+            mp.close()
 
 
 if __name__ == "__main__":

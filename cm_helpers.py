@@ -2869,8 +2869,16 @@ def repo_map(root=".", paths=None, query=None, lod=0, files_only=False, max_char
 
 
 def slice_symbol(target, root=".", max_lines=120, max_chars=7800):
-    """Read exact body by canonical MemIR symbol ID ('mod:Class.func') or 'file:start-end'."""
-    return _load_memir_module().slice_target(root=root, target=target, max_lines=max_lines, max_chars=max_chars)
+    """Read exact body for one or multiple canonical MemIR symbol IDs ('mod:Class.func') or 'file:start-end'."""
+    m = _load_memir_module()
+    if isinstance(target, (list, tuple)):
+        return m.slice_targets(root=root, targets=list(target), max_lines=max_lines, max_chars=max_chars)
+    return m.slice_target(root=root, target=str(target), max_lines=max_lines, max_chars=max_chars)
+
+
+def find_symbol_callers(target, root=".", max_chars=7800):
+    """Find exact caller files, line numbers, enclosing symbols, and snippets for target."""
+    return _load_memir_module().find_callers(root=root, target=str(target), max_chars=max_chars)
 
 
 def update_map_summaries(summaries=None, file_summaries=None, root=".", prune=True, dry_run=False):
@@ -2941,6 +2949,7 @@ def get_helpers():
         "strip_ansi": strip_ansi,
         "repo_map": repo_map,
         "slice_symbol": slice_symbol,
+        "find_symbol_callers": find_symbol_callers,
         "update_map_summaries": update_map_summaries,
         "pack_handoff": pack_handoff,
         "lint_symbol_names": lint_symbol_names,
@@ -3049,7 +3058,7 @@ def _main_cli(argv):
             "  python cm_helpers.py [--cwd DIR] edits   '<json_edits>' | --stdin [--dry-run] [--best-effort] [--verify '<cmd>']\n"
             "  python cm_helpers.py [--cwd DIR] checks  '<cmd1>' ['<cmd2>' ...] [--no-venv] [--full]\n"
             "  python cm_helpers.py [--cwd DIR] diff    [rev] [--staged] [--stat-only] [--max-bytes N] [-- <paths...>]\n"
-            "  python cm_helpers.py [--cwd DIR] map     [--files-only] [--query Q] [--stale] [--lint] [--handoff TASK] [paths...]"
+            "  python cm_helpers.py [--cwd DIR] map     [--files-only] [--query Q] [--callers SYM] [--stale] [--lint] [--handoff TASK] [paths...]"
         )
         return 0
 
@@ -3207,6 +3216,7 @@ def _main_cli(argv):
         want_lint = "--lint" in rest
         query = None
         handoff_task = None
+        callers_sym = None
         paths = []
         j = 0
         while j < len(rest):
@@ -3215,6 +3225,9 @@ def _main_cli(argv):
                 j += 1
             elif tok == "--query" and j + 1 < len(rest):
                 query = rest[j + 1]
+                j += 2
+            elif tok == "--callers" and j + 1 < len(rest):
+                callers_sym = rest[j + 1]
                 j += 2
             elif tok == "--handoff" and j + 1 < len(rest):
                 handoff_task = rest[j + 1]
@@ -3226,6 +3239,8 @@ def _main_cli(argv):
             print(check_stale_symbols(paths=paths or None))
         elif want_lint:
             print(lint_symbol_names(paths=paths or None))
+        elif callers_sym is not None:
+            print(find_symbol_callers(target=callers_sym))
         elif handoff_task is not None:
             print(pack_handoff(task=handoff_task))
         else:

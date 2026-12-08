@@ -43,13 +43,18 @@ def pack_handoff(
     doc: IRDocument,
     task: str,
     max_chars: int = 6000,
+    root: Optional[str] = None,
+    inline_top: int = 2,
+    max_body_lines: int = 35,
 ) -> str:
     """Pack a minimal self-contained ASCII handoff bundle for a subagent or post-/compact resume.
 
     Includes:
     - @proj header + @handoff task line
     - ALL !RULE and !BUG items (and relevant !DECISION / !NEXT)
-    - Task-ranked LOD 1 files, matched symbols + 1-hop callers/callees, relevant T/route records
+    - Task-ranked LOD 1 files (with exact total line counts), matched symbols + 1-hop callers/callees
+    - Optional smart inline bodies for up to `inline_top` directly matched short symbols (<= max_body_lines)
+      and exact caller-site line summary when task asks about callers/impact.
     - Strictly bounded to <= max_chars UTF-8 bytes (0 spill).
     """
     cap = max(600, min(int(max_chars or 6000), DEFAULT_MAX_CHARS))
@@ -80,6 +85,7 @@ def pack_handoff(
     sym_scores: Dict[str, int] = {}
     file_scores: Dict[str, int] = {}
     direct_hits = set()
+    exact_name_hits: List[IRSymbol] = []
 
     for f in doc.files:
         f_hay = (f.rel_path + " " + f.mod_key + " " + f.file_summary).lower()
@@ -88,6 +94,10 @@ def pack_handoff(
         for s in f.symbols:
             s_hay = " ".join([s.sym_id, s.local_key, s.name, s.summary, s.docstring, s.auto_hint]).lower()
             kw_hits = sum(5 for kw in keywords if kw in s_hay)
+            exact_hit = any(kw == s.name.lower() or kw == s.local_key.lower() or kw == s.sym_id.lower() for kw in keywords)
+            if exact_hit:
+                kw_hits += 25
+                exact_name_hits.append(s)
             if kw_hits > 0:
                 direct_hits.add(s.sym_id)
             score = kw_hits * 2 + f_kw + min(s.hotness, 12)
@@ -115,14 +125,49 @@ def pack_handoff(
     # Add mandatory memory lines
     for ml in mem_must:
         need = len(ml.encode("utf-8")) + 1
-        if used + need <= int(cap * 0.45):
+        if used + need <= int(cap * 0.40):
             lines.append(ml)
             used += need
     for ml in mem_nice[:6]:
         need = len(ml.encode("utf-8")) + 1
-        if used + need <= int(cap * 0.55):
+        if used + need <= int(cap * 0.48):
             lines.append(ml)
             used += need
+
+    # Pre-build optional inline blocks (short bodies + exact caller lines) reserving up to 35% of cap
+    inline_blocks: List[str] = []
+    inline_bytes = 0
+    inline_budget = int(cap * 0.36) if (root and inline_top > 0) else 0
+    if root and inline_budget > 300 and exact_name_hits:
+        from .callgraph import find_caller_sites, read_slice_text
+
+        # Sort exact symbol hits: short bodies first for inline code, hot symbols for caller trace
+        uniq_exact = list({s.sym_id: s for s in exact_name_hits}.values())
+        short_hits = sorted(
+            [s for s in uniq_exact if 1 <= (s.end_line - s.start_line + 1) <= max_body_lines],
+            key=lambda s: (s.end_line - s.start_line, -sym_scores.get(s.sym_id, 0)),
+        )
+        for s in short_hits[:inline_top]:
+            body = read_slice_text(root, s.sym_id, sym_by_id, max_lines=max_body_lines)
+            need = len(body.encode("utf-8")) + 2
+            if inline_bytes + need <= inline_budget:
+                inline_blocks.append(body)
+                inline_bytes += need
+
+        wants_callers = any(w in clean_task.lower() for w in ("caller", "call", "trace", "impact", "who", "uses"))
+        if wants_callers:
+            hot_exact = sorted(uniq_exact, key=lambda s: (-len(s.callers), -sym_scores.get(s.sym_id, 0)))
+            for hs in hot_exact[:2]:
+                rem_ib = inline_budget - inline_bytes
+                if rem_ib < 250:
+                    break
+                c_txt = find_caller_sites(root, doc.files, sym_by_id, hs.sym_id, max_chars=min(rem_ib - 4, 1400), max_sites=8)
+                need = len(c_txt.encode("utf-8")) + 2
+                if inline_bytes + need <= inline_budget:
+                    inline_blocks.append(c_txt)
+                    inline_bytes += need
+
+    map_limit = cap - inline_bytes - 90
 
     # Add top relevant files + symbols + routes + tables within remaining budget
     shown_files = 0
@@ -130,13 +175,12 @@ def pack_handoff(
     for f in ranked_files:
         fh = format_file_header(f)
         fneed = len(fh.encode("utf-8")) + 1
-        if used + fneed > cap - 120:
+        if used + fneed > map_limit:
             break
         lines.append(fh)
         used += fneed
         shown_files += 1
 
-        # Prioritize direct hits & 1-hop neighbors inside file, then hot symbols
         f_syms = sorted(
             f.symbols,
             key=lambda s: (-(1 if s.sym_id in neighbor_ids else 0), -sym_scores.get(s.sym_id, 0), s.start_line),
@@ -145,7 +189,7 @@ def pack_handoff(
         for s in f_syms[:max_per_file]:
             sl = format_symbol_line(s)
             sneed = len(sl.encode("utf-8")) + 1
-            if used + sneed <= cap - 100:
+            if used + sneed <= map_limit:
                 lines.append(sl)
                 used += sneed
             else:
@@ -153,21 +197,25 @@ def pack_handoff(
         for rt in f.routes[:4]:
             rl = format_route_line(rt)
             rneed = len(rl.encode("utf-8")) + 1
-            if used + rneed <= cap - 100:
+            if used + rneed <= map_limit:
                 lines.append(rl)
                 used += rneed
         for tb in f.tables[:3]:
             if tb.name not in seen_tables:
                 tl = format_table_line(tb)
                 tneed = len(tl.encode("utf-8")) + 1
-                if used + tneed <= cap - 80:
+                if used + tneed <= map_limit:
                     seen_tables.add(tb.name)
                     lines.append(tl)
                     used += tneed
 
+    if inline_blocks:
+        lines.append("")
+        lines.extend(inline_blocks)
+
     omitted = max(0, len(doc.files) - shown_files)
     if omitted > 0:
-        lines.append("# +%d files omitted | use ir_read(op='slice', target='<mod>:<sym>') to inspect body" % omitted)
+        lines.append("# +%d files omitted | use slice <mod>:<sym> or callers <sym> for exact lines" % omitted)
 
     return slice_utf8_bytes("\n".join(lines), cap)
 

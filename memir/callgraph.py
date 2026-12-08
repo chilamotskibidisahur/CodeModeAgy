@@ -266,3 +266,133 @@ def read_slice_text(root: str, target: str, by_id: Dict[str, IRSymbol], max_line
     for i in range(s_idx, e_idx + 1):
         out.append("%d: %s" % (i, lines[i - 1].rstrip("\r\n")))
     return "\n".join(out)
+
+
+def read_slices_batch(
+    root: str,
+    targets: List[str],
+    by_id: Dict[str, IRSymbol],
+    max_lines: int = 120,
+    max_chars: int = 8800,
+) -> str:
+    """Read multiple canonical symbol IDs or file:L1-L2 ranges in 1 call within max_chars."""
+    from .syntax import slice_utf8_bytes
+
+    cleaned: List[str] = []
+    for raw in targets or []:
+        for part in str(raw).split(","):
+            p = part.strip()
+            if p and p not in cleaned:
+                cleaned.append(p)
+    if not cleaned:
+        return "[error] No slice targets provided."
+    if len(cleaned) == 1:
+        return slice_utf8_bytes(read_slice_text(root, cleaned[0], by_id, max_lines=max_lines), max_chars)
+
+    per_cap = max(350, (max_chars - 120) // len(cleaned))
+    blocks: List[str] = []
+    for tgt in cleaned[:12]:
+        txt = read_slice_text(root, tgt, by_id, max_lines=max_lines)
+        blocks.append(slice_utf8_bytes(txt, per_cap, suffix="\n... [slice capped]"))
+    return slice_utf8_bytes("\n\n".join(blocks), max_chars)
+
+
+def find_caller_sites(
+    root: str,
+    files: List[IRFile],
+    by_id: Dict[str, IRSymbol],
+    target: str,
+    max_chars: int = 7800,
+    max_sites: int = 40,
+) -> str:
+    """Find exact call-site file paths, line numbers, enclosing symbols, and snippets for target."""
+    from .syntax import ascii_sanitize, slice_utf8_bytes
+
+    t = (target or "").strip()
+    if not t:
+        return "[error] Empty callers target."
+
+    # Resolve definition symbol(s)
+    defs: List[IRSymbol] = []
+    if t in by_id:
+        defs = [by_id[t]]
+    else:
+        t_low = t.lower()
+        exact = [s for s in by_id.values() if s.sym_id.lower() == t_low or s.local_key.lower() == t_low]
+        if exact:
+            defs = exact
+        else:
+            bare = t.rsplit(":", 1)[-1].rsplit(".", 1)[-1].lower()
+            defs = [s for s in by_id.values() if s.name.lower() == bare]
+
+    bare_name = defs[0].name if defs else t.rsplit(":", 1)[-1].rsplit(".", 1)[-1]
+    def_spans = {(d.rel_path, d.start_line) for d in defs}
+    call_re = re.compile(r"(?:\b|[.:])" + re.escape(bare_name) + r"\s*\(")
+    def_kw_re = re.compile(r"^\s*(?:async\s+)?(?:def|function|local\s+function|func|fn|class)\b")
+
+    root_abs = os.path.abspath(root)
+    sites_by_file: Dict[str, List[Tuple[int, str, str]]] = {}
+    total_sites = 0
+
+    for f in files:
+        full = os.path.join(root_abs, f.rel_path)
+        try:
+            with open(full, "r", encoding="utf-8", errors="replace") as fh:
+                content = fh.read()
+        except OSError:
+            continue
+        if bare_name not in content:
+            continue
+        lines = content.splitlines()
+        # Map line -> enclosing symbol quickly
+        for idx, raw_ln in enumerate(lines):
+            lineno = idx + 1
+            if (f.rel_path, lineno) in def_spans:
+                continue
+            stripped = raw_ln.strip()
+            if not stripped or stripped.startswith(("//", "--", "#", "/*", "*")):
+                continue
+            if def_kw_re.match(raw_ln) and bare_name in raw_ln:
+                continue
+            if call_re.search(raw_ln):
+                enclosing = ""
+                for s in f.symbols:
+                    if s.start_line <= lineno <= s.end_line:
+                        enclosing = s.sym_id
+                        break
+                snip = ascii_sanitize(stripped, allow_utf8_payload=True)
+                if len(snip) > 96:
+                    snip = snip[:93] + "..."
+                sites_by_file.setdefault(f.rel_path, []).append((lineno, enclosing, snip))
+                total_sites += 1
+
+    # Production files before test files, then higher site count
+    ordered_files = sorted(
+        sites_by_file.items(),
+        key=lambda kv: (1 if ("test" in kv[0].lower() or "spec" in kv[0].lower()) else 0, -len(kv[1]), kv[0]),
+    )
+    prod_files = sum(1 for rp, _ in ordered_files if "test" not in rp.lower() and "spec" not in rp.lower())
+
+    out: List[str] = []
+    for d in defs[:4]:
+        f_obj = next((x for x in files if x.rel_path == d.rel_path), None)
+        lc = f_obj.line_count if f_obj else 0
+        out.append("def %s (%s L%d-%d of %dL) (%s)" % (d.sym_id, d.rel_path, d.start_line, d.end_line, lc, d.args))
+    out.append(
+        "callers %s (%d files [%d prod], %d sites):" % (bare_name, len(ordered_files), prod_files, total_sites)
+    )
+    shown = 0
+    for rp, slist in ordered_files:
+        for lineno, enc, snip in slist[:3]:
+            if shown >= max_sites:
+                break
+            enc_tag = (" [%s]" % enc) if enc else ""
+            out.append("  %s:%d%s %s" % (rp, lineno, enc_tag, snip))
+            shown += 1
+        if len(slist) > 3 and shown < max_sites:
+            out.append("  %s (+%d more sites in file)" % (rp, len(slist) - 3))
+        if shown >= max_sites:
+            break
+    if total_sites > shown:
+        out.append("# +%d more call sites omitted" % (total_sites - shown))
+    return slice_utf8_bytes("\n".join(out), max_chars)
