@@ -20,8 +20,8 @@ SNAPSHOT_FILE_NAME = "snapshot.json"
 
 
 def _has_git_component(path_str: str) -> bool:
-    """Return True if any path component equals '.git' (normalizing case and Windows trailing dots/spaces)."""
-    norm = os.path.normcase(os.path.abspath(path_str)).replace("\\", "/")
+    """Return True if any path component equals '.git' (case-folded for macOS/Windows + Windows trailing dots/spaces)."""
+    norm = os.path.abspath(path_str).replace("\\", "/").lower()
     for seg in norm.split("/"):
         cleaned = seg.rstrip(". ") if os.name == "nt" else seg
         if cleaned == ".git":

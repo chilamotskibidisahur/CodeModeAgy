@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Zero-dependency helper library for CodeModeAgy v1.1.1.
+"""Zero-dependency helper library for CodeModeAgy v1.1.2.
 
 Preloaded into persistent `py_exec` sessions by `worker.py` (and runnable via CLI):
   - Search & navigation : find_files, grep, fuzzy_files, git, batch_search, tree (.gitignore-aware)
@@ -338,6 +338,65 @@ def _format_output_path(full_path, cwd_abs):
     return full_path.replace("\\", "/")
 
 
+def _has_git_component(path_str):
+    """Return True if any path segment equals '.git' (case-folded for macOS/Windows + Windows trailing dots/spaces)."""
+    norm = os.path.abspath(path_str).replace("\\", "/").lower()
+    for seg in norm.split("/"):
+        cleaned = seg.rstrip(". ") if os.name == "nt" else seg
+        if cleaned == ".git":
+            return True
+    return False
+
+
+def _resolve_real_path_safe(abs_path):
+    """Resolve symlinks & Windows junctions (including dangling ones via lexists) up to nearest existing ancestor."""
+    if os.path.lexists(abs_path):
+        return os.path.realpath(abs_path)
+    probe = abs_path
+    tail_parts = []
+    while not os.path.lexists(probe):
+        parent, base = os.path.split(probe)
+        if parent == probe:
+            break
+        tail_parts.append(base)
+        probe = parent
+    return os.path.join(os.path.realpath(probe), *reversed(tail_parts))
+
+
+def _pick_display_base(root_abs, display_root=None):
+    if display_root:
+        return os.path.abspath(display_root)
+    cwd_abs = os.getcwd()
+    if _is_subpath(root_abs, cwd_abs):
+        return cwd_abs
+    return root_abs if os.path.isdir(root_abs) else os.path.dirname(root_abs)
+
+
+def _validate_safe_read_path(raw_path, root_abs, enforce_root=False):
+    """Block .git internals (incl. Windows '.git.'), NUL/ADS, and traversal/symlink/junction escapes."""
+    if not isinstance(raw_path, str) or not raw_path.strip():
+        return None, "[error] Empty path."
+    if "\x00" in raw_path:
+        return None, "[error] Blocked NUL byte in path."
+    _, tail = os.path.splitdrive(raw_path)
+    if os.name == "nt" and ":" in tail:
+        return None, "[error] Blocked alternate data stream syntax in path: %s" % raw_path
+    is_abs = os.path.isabs(raw_path)
+    joined = raw_path if is_abs else os.path.join(root_abs, raw_path)
+    full = os.path.abspath(joined)
+    real_full = _resolve_real_path_safe(full)
+    if _has_git_component(full) or _has_git_component(real_full):
+        return None, "[error] Blocked read inside .git directory: %s" % raw_path
+    root_real = os.path.realpath(root_abs)
+    if not is_abs:
+        if not _is_subpath(full, root_abs) or not _is_subpath(real_full, root_real):
+            return None, "[error] Blocked read outside workspace root: %s" % raw_path
+    elif enforce_root:
+        if not _is_subpath(real_full, root_real):
+            return None, "[error] Blocked read outside workspace root: %s" % raw_path
+    return full, None
+
+
 def _expand_glob_patterns(pattern):
     """Support pipe alternation (`*.py|*.md`), brace sets (`*.{ts,tsx}`), and bare keywords."""
     if not pattern or pattern == "*":
@@ -429,8 +488,8 @@ def _git_list_files(root_abs):
         return None
 
 
-def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore=True):
-    """Find files matching glob pattern under root, returning cwd-openable paths.
+def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore=True, display_root=None):
+    """Find files matching glob pattern under root, returning compact workspace-relative paths.
 
     Automatically respects `.gitignore` inside Git repositories (pass `respect_gitignore=False`
     to include ignored files). Supports pipe alternation (`*.py|*.md`), brace expansion (`*.{ts,tsx}`),
@@ -438,7 +497,7 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore
     """
     patterns = _expand_glob_patterns(pattern)
     root_abs = os.path.abspath(root)
-    cwd_abs = os.getcwd()
+    cwd_abs = _pick_display_base(root_abs, display_root=display_root)
     collected = []
     truncated = False
     collect_cap = 0 if sort_by == "mtime" else limit
@@ -494,14 +553,14 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore
     return SearchList([p for p, _ in collected], truncated=truncated)
 
 
-def fuzzy_files(query, root=".", limit=30, respect_gitignore=True):
+def fuzzy_files(query, root=".", limit=30, respect_gitignore=True, display_root=None):
     """Case-insensitive fuzzy path finder scored like Ctrl+P (respects `.gitignore` by default)."""
     q = (query or "").strip().lower()
     if not q:
-        return find_files("*", root=root, limit=limit, respect_gitignore=respect_gitignore)
+        return find_files("*", root=root, limit=limit, respect_gitignore=respect_gitignore, display_root=display_root)
     tokens = [t for t in re.split(r"[\s/\\_-]+", q) if t]
     root_abs = os.path.abspath(root)
-    cwd_abs = os.getcwd()
+    cwd_abs = _pick_display_base(root_abs, display_root=display_root)
     scored = []
 
     def _score_candidate(name, full):
@@ -628,8 +687,7 @@ def _grep_with_rg(
         if not line:
             continue
         if output_mode == "files_with_matches":
-            out_path = _format_output_path(os.path.abspath(line), cwd_abs)
-            hits.append(out_path)
+            item = _format_output_path(os.path.abspath(line), cwd_abs)
         elif output_mode == "count":
             idx = line.rfind(":")
             if idx == -1:
@@ -639,21 +697,21 @@ def _grep_with_rg(
                 cnt = int(cnt_s)
             except ValueError:
                 continue
-            hits.append((_format_output_path(os.path.abspath(fpath), cwd_abs), cnt))
+            item = (_format_output_path(os.path.abspath(fpath), cwd_abs), cnt)
         else:
             # Windows drive letter safe split: C:\foo\bar.py:12:text or C:\foo\bar.py-12-text
             m = re.match(r"^((?:[A-Za-z]:)?[^:\r\n]+?)([:\-])(\d+)\2(.*)$", line)
             if not m:
                 continue
             fpath, _sep, lno, body = m.groups()
-            out_path = _format_output_path(os.path.abspath(fpath), cwd_abs)
-            hits.append((out_path, int(lno), body.strip()[:220]))
+            item = (_format_output_path(os.path.abspath(fpath), cwd_abs), int(lno), body.strip()[:220])
         if limit and len(hits) >= limit:
             hits.truncated = True
             sys.stderr.write(
                 "[code-mode] grep truncated at limit=%d (pass limit=0 or higher for all)\n" % limit
             )
             break
+        hits.append(item)
     return hits
 
 
@@ -671,9 +729,12 @@ def grep(
     fixed_strings=False,
     respect_gitignore=True,
     path=None,
+    paths=None,
+    display_root=None,
 ):
     """Search regex/text across files. Uses `rg` when available, else pure Python.
 
+    Accepts `root=`, `path=`, or `paths=` (single path or list of paths/dirs).
     output_mode:
       - "content" (default)   -> SearchList of (path, line_no, text)
       - "files_with_matches"  -> SearchList of matching paths
@@ -681,10 +742,61 @@ def grep(
     """
     if path is not None and root == ".":
         root = path
+    if paths is not None:
+        clean_paths = (
+            [paths.strip()] if isinstance(paths, str) and paths.strip()
+            else ([str(p).strip() for p in paths if p and str(p).strip()] if isinstance(paths, (list, tuple)) else [])
+        )
+        if len(clean_paths) == 1:
+            base_root = os.path.abspath(root)
+            if display_root is None:
+                display_root = _pick_display_base(base_root)
+            sub_p = clean_paths[0]
+            root = sub_p if os.path.isabs(sub_p) else os.path.join(base_root, sub_p)
+        elif len(clean_paths) > 1:
+            base_root = os.path.abspath(root)
+            disp_base = _pick_display_base(base_root, display_root=display_root)
+            merged = SearchList()
+            seen_keys = set()
+            for idx_p, sub_p in enumerate(clean_paths):
+                target_p = sub_p if os.path.isabs(sub_p) else os.path.join(base_root, sub_p)
+                rem = max(1, limit - len(merged)) if limit else 0
+                part = grep(
+                    pattern,
+                    root=target_p,
+                    glob=glob,
+                    ignore_case=ignore_case,
+                    limit=rem,
+                    max_file_bytes=max_file_bytes,
+                    output_mode=output_mode,
+                    file_type=file_type,
+                    multiline=multiline,
+                    context=context,
+                    fixed_strings=fixed_strings,
+                    respect_gitignore=respect_gitignore,
+                    display_root=disp_base,
+                )
+                for item in part:
+                    key = item[0] if isinstance(item, tuple) and output_mode == "count" else item
+                    if key not in seen_keys:
+                        seen_keys.add(key)
+                        merged.append(item)
+                has_more_paths = idx_p + 1 < len(clean_paths)
+                if getattr(part, "truncated", False) or (limit and len(merged) > limit):
+                    merged.truncated = True
+                    if limit and len(merged) > limit:
+                        del merged[limit:]
+                    break
+                if limit and len(merged) >= limit:
+                    if has_more_paths:
+                        merged.truncated = True
+                    break
+            return merged
+
     user_globs, ft_globs = _resolve_file_globs(glob, file_type)
     rg_globs = (ft_globs or []) + (user_globs or [])
     root_abs = os.path.abspath(root)
-    cwd_abs = os.getcwd()
+    cwd_abs = _pick_display_base(root_abs, display_root=display_root)
 
     # Fast path via ripgrep when installed and searching a directory (only when at most one glob filter group)
     if os.path.isdir(root_abs) and not (output_mode == "content" and context) and not (user_globs and ft_globs):
@@ -716,7 +828,13 @@ def grep(
     else:
         primary_globs = user_globs or ft_globs or ["*"]
         combined_glob = "|".join(primary_globs)
-        candidate_files = find_files(combined_glob, root_abs, limit=0, respect_gitignore=respect_gitignore)
+        candidate_files = find_files(
+            combined_glob,
+            root_abs,
+            limit=0,
+            respect_gitignore=respect_gitignore,
+            display_root=cwd_abs,
+        )
         if user_globs and ft_globs:
             candidate_files = [
                 p for p in candidate_files
@@ -725,7 +843,7 @@ def grep(
 
     ctx = max(0, min(int(context or 0), 10))
     for out_path in candidate_files:
-        full = os.path.abspath(out_path)
+        full = out_path if os.path.isabs(out_path) else os.path.join(cwd_abs, out_path)
         try:
             if os.path.getsize(full) > max_file_bytes:
                 continue
@@ -1318,6 +1436,7 @@ def _run_single_search_query(spec, default_cwd):
             res = grep(
                 str(pattern),
                 root=root,
+                paths=spec.get("paths"),
                 glob=spec.get("glob", "*"),
                 ignore_case=bool(spec.get("ignore_case", True)),
                 limit=limit,
@@ -1326,14 +1445,16 @@ def _run_single_search_query(spec, default_cwd):
                 multiline=bool(spec.get("multiline", False)),
                 context=int(spec.get("context", 0)),
                 fixed_strings=(qtype == "text"),
+                display_root=default_cwd,
             )
             mode = spec.get("output_mode", "content")
             if not res:
                 return (label, "(no matches)")
             if mode == "files_with_matches":
-                body = "\n".join(res)
+                body = "# [%d files]\n%s" % (len(res), "\n".join(res))
             elif mode == "count":
-                body = "\n".join("%s: %d" % (p, c) for p, c in res)
+                total_hits = sum(c for _, c in res)
+                body = "# [%d files, %d matches]\n%s" % (len(res), total_hits, "\n".join("%s: %d" % (p, c) for p, c in res))
             else:
                 body = "\n".join("%s:%d: %s" % (p, lno, txt) for p, lno, txt in res)
             if getattr(res, "truncated", False):
@@ -1341,16 +1462,49 @@ def _run_single_search_query(spec, default_cwd):
             return (label, body)
 
         if qtype == "glob":
-            res = find_files(str(pattern or "*"), root=root, limit=limit, sort_by=spec.get("sort_by"))
+            q_paths = spec.get("paths")
+            if isinstance(q_paths, (list, tuple)) and len(q_paths) > 1:
+                res = SearchList()
+                seen_g = set()
+                for sp in q_paths:
+                    rem = max(1, limit - len(res)) if limit else 0
+                    part = find_files(str(pattern or "*"), root=sp, limit=rem, sort_by=spec.get("sort_by"), display_root=default_cwd)
+                    for item in part:
+                        if item not in seen_g:
+                            seen_g.add(item)
+                            res.append(item)
+                    if getattr(part, "truncated", False) or (limit and len(res) >= limit):
+                        if getattr(part, "truncated", False) or len(res) > limit:
+                            res.truncated = True
+                        if limit and len(res) > limit:
+                            del res[limit:]
+                        break
+            else:
+                res = find_files(str(pattern or "*"), root=root, limit=limit, sort_by=spec.get("sort_by"), display_root=default_cwd)
             if not res:
                 return (label, "(no matches)")
-            body = "\n".join(res)
+            body = "# [%d files]\n%s" % (len(res), "\n".join(res))
             if getattr(res, "truncated", False):
                 body += "\n... (limit=%d reached)" % limit
             return (label, body)
 
         if qtype == "fuzzy":
-            res = fuzzy_files(str(pattern or ""), root=root, limit=limit)
+            q_paths = spec.get("paths")
+            if isinstance(q_paths, (list, tuple)) and len(q_paths) > 1:
+                merged_f = []
+                seen_f = set()
+                for sp in q_paths:
+                    for item in fuzzy_files(str(pattern or ""), root=sp, limit=limit, display_root=default_cwd):
+                        if item not in seen_f:
+                            seen_f.add(item)
+                            merged_f.append(item)
+                            if limit and len(merged_f) >= limit:
+                                break
+                    if limit and len(merged_f) >= limit:
+                        break
+                res = merged_f
+            else:
+                res = fuzzy_files(str(pattern or ""), root=root, limit=limit, display_root=default_cwd)
             return (label, "\n".join(res) if res else "(no matches)")
 
         if qtype == "git":
@@ -1658,18 +1812,21 @@ def _extract_file_outline(full_path):
     return _outline_c_like(lines), len(lines)
 
 
-def outline(paths, root=".", max_chars=7500):
-    """Extract compact [startLine-endLine] symbol outlines for up to 40 files in 1 call."""
+def outline(paths, root=".", max_chars=7500, enforce_root=False):
+    """Extract compact [startLine-endLine] symbol outlines for up to 40 files in 1 call (.git & symlink guarded)."""
     if isinstance(paths, str):
         paths = [paths]
     items = list(paths)[:40]
     root_abs = os.path.abspath(root)
-    cwd_abs = os.getcwd()
+    disp_base = _pick_display_base(root_abs)
 
     file_rows = []
     for p in items:
-        full = p if os.path.isabs(p) else os.path.join(root_abs, p)
-        disp = _format_output_path(os.path.abspath(full), cwd_abs)
+        full, err = _validate_safe_read_path(str(p), root_abs, enforce_root=enforce_root)
+        if err or not full:
+            file_rows.append((str(p).replace("\\", "/"), 0, ["  %s" % (err or "[error]")]))
+            continue
+        disp = _format_output_path(full, disp_base)
         if not os.path.isfile(full):
             file_rows.append((disp, 0, ["  [missing file]"]))
             continue
@@ -1713,8 +1870,8 @@ def outline(paths, root=".", max_chars=7500):
     return out
 
 
-def read_slices(specs, root=".", include_outline=False, max_chars=7500):
-    """Read targeted [start, end] line slices (optionally with outlines) across files in 1 call.
+def read_slices(specs, root=".", include_outline=False, max_chars=7500, enforce_root=False):
+    """Read targeted [start, end] line slices (optionally with outlines) across files in 1 call (.git & symlink guarded).
 
     Each spec can be:
       - dict: {"path": "a.py", "ranges": [(1, 30), (80, 110)], "outline": True}
@@ -1723,7 +1880,7 @@ def read_slices(specs, root=".", include_outline=False, max_chars=7500):
     if not isinstance(specs, (list, tuple)) or not specs:
         raise ValueError("read_slices() expects a non-empty list of slice specs.")
     root_abs = os.path.abspath(root)
-    cwd_abs = os.getcwd()
+    disp_base = _pick_display_base(root_abs)
     items = list(specs)[:25]
     per_budget = max(300, (int(max_chars) - 200) // max(1, len(items)))
     blocks = []
@@ -1742,8 +1899,11 @@ def read_slices(specs, root=".", include_outline=False, max_chars=7500):
         else:
             continue
 
-        full = p if os.path.isabs(p) else os.path.join(root_abs, p)
-        disp = _format_output_path(os.path.abspath(full), cwd_abs)
+        full, err = _validate_safe_read_path(p, root_abs, enforce_root=enforce_root)
+        if err or not full:
+            blocks.append("=== %s ===\n%s" % (str(p).replace("\\", "/"), err or "[error]"))
+            continue
+        disp = _format_output_path(full, disp_base)
         if not os.path.isfile(full):
             blocks.append("=== %s ===\n[missing file]" % disp)
             continue
@@ -3051,7 +3211,7 @@ def _main_cli(argv):
 
     if not args or args[0] in ("-h", "--help", "help"):
         print(
-            "CodeModeAgy CLI v1.1.1 (Swarm / subagent / Terminal Sandbox fallback):\n"
+            "CodeModeAgy CLI v1.1.2 (Swarm / subagent / Terminal Sandbox fallback):\n"
             "  python cm_helpers.py [--cwd DIR] outline <file1> [file2 ...]\n"
             "  python cm_helpers.py [--cwd DIR] search  '<q1>' ['<q2>' ...] | --stdin  (prefixes: files:|count:|text:|glob:|fuzzy:|git:|regex:)\n"
             "  python cm_helpers.py [--cwd DIR] slices  '<json_specs>' | path:1-40 ... | --stdin\n"

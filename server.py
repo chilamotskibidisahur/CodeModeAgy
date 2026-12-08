@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""CodeModeAgy MCP server v1.1.1 — zero-dependency split-privilege MCP, MemIR RepoMap & persistent Python REPL.
+"""CodeModeAgy MCP server v1.1.2 — zero-dependency split-privilege MCP, MemIR RepoMap & persistent Python REPL.
 
 Provides three tools for AI coding agents (Antigravity, Claude Code, Cursor, etc.):
   - cm_read  : static read-only (zero exec, Plan Mode safe) search/outline/slices/diff/map
@@ -35,7 +35,7 @@ DEFAULT_MAX_CHARS = 8800
 MAX_SESSIONS = 16
 SESSION_RE = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 SERVER_NAME = "CodeModeAgy"
-SERVER_VERSION = "1.1.1"
+SERVER_VERSION = "1.1.2"
 DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
@@ -329,7 +329,9 @@ def _read_last_workspace_file(max_age_sec=7200):
 def _extract_rel_targets(paths, raw_ranges):
     rels = []
     for p in paths or []:
-        ps = str(p or "").strip()
+        raw_s = str(p or "").strip()
+        parsed = cm_helpers._parse_slice_cli_arg(raw_s)
+        ps = parsed["path"] if parsed else raw_s
         if ps and not os.path.isabs(ps) and not any(ch in ps for ch in ("*", "?", "[", "{", "|")):
             rels.append(ps)
     for r in raw_ranges or []:
@@ -346,7 +348,9 @@ def _extract_rel_targets(paths, raw_ranges):
 def _extract_abs_target_dir(paths, raw_ranges):
     cands = []
     for p in paths or []:
-        ps = str(p or "").strip()
+        raw_s = str(p or "").strip()
+        parsed = cm_helpers._parse_slice_cli_arg(raw_s)
+        ps = parsed["path"] if parsed else raw_s
         if ps and os.path.isabs(ps):
             cands.append(ps)
     for r in raw_ranges or []:
@@ -719,30 +723,78 @@ def do_cm_read(args):
 
     try:
         if op == "search":
-            # Separate real directories/files in `paths` (e.g. ["src"]) from wildcard globs (e.g. ["*.luau"])
+            # Separate real directories/files in `paths` (e.g. ["src"]) from wildcard globs (e.g. ["*.luau"]),
+            # enforcing .git, NUL, ADS & workspace-root guards on every path/root target.
             glob_parts = []
             dir_roots = []
             for p_item in paths:
                 ps = str(p_item).strip()
                 if not ps:
                     continue
-                if any(ch in ps for ch in ("*", "?", "[", "{", "|")):
+                if "\x00" in ps or (os.name == "nt" and ":" in os.path.splitdrive(ps)[1]):
+                    return text_result("Blocked unsafe search path: %s" % ps, True)
+                is_glob_pat = any(ch in ps for ch in ("*", "?", "[", "{", "|"))
+                if is_glob_pat:
+                    if ".git" in ps.replace("\\", "/").lower().split("/"):
+                        return text_result("Blocked search inside .git directory: %s" % ps, True)
                     glob_parts.append(ps)
-                else:
-                    cand = ps if os.path.isabs(ps) else os.path.join(work_dir, ps)
-                    if os.path.exists(cand):
-                        dir_roots.append(cand)
+                    continue
+                cand = ps if os.path.isabs(ps) else os.path.join(work_dir, ps)
+                looks_fs = (
+                    os.path.isabs(ps)
+                    or ".." in ps.replace("\\", "/").split("/")
+                    or os.path.lexists(cand)
+                    or cm_helpers._has_git_component(cand)
+                )
+                if looks_fs:
+                    safe_cand, path_err = cm_helpers._validate_safe_read_path(ps, work_dir, enforce_root=True)
+                    if path_err or not safe_cand:
+                        return text_result(path_err or ("Blocked search path: %s" % ps), True)
+                    if os.path.exists(safe_cand):
+                        dir_roots.append(safe_cand)
                     else:
                         glob_parts.append(ps)
+                else:
+                    glob_parts.append(ps)
+
             glob_filter = "|".join(glob_parts) if glob_parts else None
             search_root = dir_roots[0] if len(dir_roots) == 1 else None
+            multi_roots = dir_roots if len(dir_roots) > 1 else None
             queries = []
+
+            def _add_validated_query(q_obj):
+                if not q_obj or not isinstance(q_obj, dict):
+                    return None
+                # Validate any user-supplied path/root/paths inside JSON queries against workspace boundary & .git
+                for key in ("root", "path"):
+                    qv = q_obj.get(key)
+                    if qv is not None and str(qv).strip():
+                        safe_q, q_err = cm_helpers._validate_safe_read_path(str(qv).strip(), work_dir, enforce_root=True)
+                        if q_err or not safe_q:
+                            return q_err or ("Blocked search %s: %s" % (key, qv))
+                        q_obj[key] = safe_q
+                q_paths = q_obj.get("paths")
+                if q_paths is not None:
+                    raw_qp = [q_paths] if isinstance(q_paths, str) else (list(q_paths) if isinstance(q_paths, (list, tuple)) else [])
+                    safe_list = []
+                    for qp in raw_qp:
+                        safe_q, q_err = cm_helpers._validate_safe_read_path(str(qp).strip(), work_dir, enforce_root=True)
+                        if q_err or not safe_q:
+                            return q_err or ("Blocked search paths entry: %s" % qp)
+                        safe_list.append(safe_q)
+                    q_obj["paths"] = safe_list
+                if multi_roots and q_obj.get("type") in ("text", "regex", "glob", "fuzzy") and not q_obj.get("paths"):
+                    q_obj["paths"] = multi_roots
+                queries.append(q_obj)
+                return None
+
             raw_pats = args.get("patterns")
             if isinstance(raw_pats, list) and raw_pats:
                 for item in raw_pats:
                     q = cm_helpers.parse_search_shorthand(item, glob_filter=glob_filter, search_root=search_root)
-                    if q:
-                        queries.append(q)
+                    q_err = _add_validated_query(q)
+                    if q_err:
+                        return text_result(q_err, True)
             raw_pat = args.get("pattern")
             if isinstance(raw_pat, str) and raw_pat.strip():
                 stripped = raw_pat.strip()
@@ -755,16 +807,19 @@ def do_cm_read(args):
                 if isinstance(parsed_json, list):
                     for item in parsed_json:
                         q = cm_helpers.parse_search_shorthand(item, glob_filter=glob_filter, search_root=search_root)
-                        if q:
-                            queries.append(q)
+                        q_err = _add_validated_query(q)
+                        if q_err:
+                            return text_result(q_err, True)
                 elif isinstance(parsed_json, dict):
                     q = cm_helpers.parse_search_shorthand(parsed_json, glob_filter=glob_filter, search_root=search_root)
-                    if q:
-                        queries.append(q)
+                    q_err = _add_validated_query(q)
+                    if q_err:
+                        return text_result(q_err, True)
                 else:
                     q = cm_helpers.parse_search_shorthand(stripped, glob_filter=glob_filter, search_root=search_root)
-                    if q:
-                        queries.append(q)
+                    q_err = _add_validated_query(q)
+                    if q_err:
+                        return text_result(q_err, True)
             if not queries:
                 return text_result("op='search' requires 'pattern' or 'patterns'.", True)
             out = cm_helpers.batch_search(queries, cwd=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
@@ -776,34 +831,48 @@ def do_cm_read(args):
                 targets = [args["pattern"].strip()]
             if not targets:
                 return text_result("op='outline' requires non-empty 'paths'.", True)
-            out = cm_helpers.outline(targets, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS))
+            out = cm_helpers.outline(targets, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS), enforce_root=True)
             return _finish(out)
 
         if op == "slices":
             specs = []
-            symbol_blocks = []
-            if raw_ranges:
-                for item in raw_ranges:
-                    if isinstance(item, dict):
-                        specs.append(item)
-                    elif isinstance(item, str):
-                        s_item = item.strip()
-                        parsed = cm_helpers._parse_slice_cli_arg(s_item)
-                        if parsed is not None:
-                            specs.append(parsed)
-                        elif ":" in s_item and not os.path.isfile(os.path.join(work_dir, s_item)):
-                            symbol_blocks.append(cm_helpers.slice_symbol(s_item, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS)))
-                        else:
-                            specs.append({"path": s_item, "start": 1, "end": 80})
-            elif paths:
-                specs = [{"path": str(p), "start": 1, "end": 80} for p in paths]
-            if not specs and not symbol_blocks:
+            symbol_targets = []
+            entries = raw_ranges if raw_ranges else paths
+
+            def _classify_slice_str(s_val):
+                parsed = cm_helpers._parse_slice_cli_arg(s_val)
+                if parsed is not None:
+                    specs.append(parsed)
+                    return
+                cand_full = s_val if os.path.isabs(s_val) else os.path.join(work_dir, s_val)
+                if "," in s_val and not os.path.isfile(cand_full):
+                    # Split comma-joined items (e.g. 'a:1-5,mod:fn') so line-specs never bypass read_slices guards
+                    for sub in s_val.split(","):
+                        sub_s = sub.strip()
+                        if sub_s:
+                            _classify_slice_str(sub_s)
+                    return
+                _, tail_no_drive = os.path.splitdrive(s_val)
+                if ":" in tail_no_drive and not os.path.isfile(cand_full):
+                    symbol_targets.append(s_val)
+                else:
+                    specs.append({"path": s_val, "start": 1, "end": 80})
+
+            for item in entries:
+                if isinstance(item, dict):
+                    specs.append(item)
+                elif isinstance(item, str):
+                    s_item = item.strip()
+                    if s_item:
+                        _classify_slice_str(s_item)
+            if not specs and not symbol_targets:
                 return text_result("op='slices' requires 'ranges' (e.g. ['src/a.py:1-40'] or ['mod:Class.fn']) or 'paths'.", True)
             chunks = []
+            cap = min(max_chars, DEFAULT_MAX_CHARS)
             if specs:
-                chunks.append(cm_helpers.read_slices(specs, root=work_dir, max_chars=min(max_chars, DEFAULT_MAX_CHARS)))
-            if symbol_blocks:
-                chunks.extend(symbol_blocks)
+                chunks.append(cm_helpers.read_slices(specs, root=work_dir, max_chars=cap, enforce_root=True))
+            if symbol_targets:
+                chunks.append(cm_helpers.slice_symbol(symbol_targets, root=work_dir, max_chars=cap))
             return _finish("\n\n".join(chunks))
 
         if op == "map":
@@ -888,7 +957,7 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v1.1.1 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
+                    "CodeModeAgy v1.1.2 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
                     % SERVER_MODE

@@ -740,6 +740,108 @@ end
         bad_flag = subprocess.run([sys.executable, "-u", str(ROOT / "memir" / "server.py"), "--workspace-root"], capture_output=True, text=True)
         self.assertNotEqual(bad_flag.returncode, 0)
 
+    def test_10_v112_fast_file_symbol_slice_and_docstring_free_callers(self):
+        from unittest import mock
+
+        self._seed_polyglot_repo()
+        # Add Python docstring + comment + string false-positive traps & Luau block-comment traps
+        _write(
+            self.repo,
+            "src/core/unit_auditor.py",
+            '"""Unit readiness auditor.\n\n'
+            'Example:\n'
+            '    audit_unit_readiness("warrior")\n'
+            '"""\n'
+            "def audit_unit_readiness(unit_id: str) -> bool:\n"
+            '    """Run checks; usage: audit_unit_readiness(uid)."""\n'
+            "    # Note: audit_unit_readiness('commented_out')\n"
+            '    hint = "call audit_unit_readiness(x) here"\n'
+            "    return bool(unit_id and hint)\n\n"
+            "def run_full_audit(unit_id: str) -> bool:\n"
+            "    return audit_unit_readiness(unit_id)\n",
+        )
+        _write(
+            self.repo,
+            "src/server/CombatAnimationService.luau",
+            "--[[\n"
+            "  Example: CombatAnimationService:SetCombatStyle(rig, 'Blade')\n"
+            "]]\n"
+            "local CombatAnimationService = {}\n"
+            "function CombatAnimationService:SetCombatStyle(rig, style)\n"
+            "    -- CombatAnimationService:SetCombatStyle(rig, 'InlineComment')\n"
+            "    return rig and style\n"
+            "end\n"
+            "function CombatAnimationService:TriggerAttack(rig)\n"
+            "    return self:SetCombatStyle(rig, 'Slash')\n"
+            "end\n"
+            "return CombatAnimationService\n",
+        )
+
+        # 1. Fast single-file slicing: path/to/file.luau:fn MUST succeed WITHOUT calling extract_project!
+        with mock.patch("memir.extract_project", side_effect=AssertionError("Should NOT scan whole repo for file:fn!")):
+            sl_luau = memir.slice_target(str(self.repo), "src/server/CombatAnimationService.luau:SetCombatStyle")
+            self.assertIn("function CombatAnimationService:SetCombatStyle", sl_luau)
+            sl_py = memir.slice_target(str(self.repo), "src/core/unit_auditor.py:audit_unit_readiness")
+            self.assertIn("def audit_unit_readiness", sl_py)
+            sl_miss = memir.slice_target(str(self.repo), "src/server/CombatAnimationService.luau:NoSuchFn")
+            self.assertIn("not found in src/server/CombatAnimationService.luau", sl_miss)
+            sl_nofile = memir.slice_target(str(self.repo), "src/server/MissingFile.luau:SetCombatStyle")
+            self.assertIn("[missing file]", sl_nofile)
+
+        # 2. callers: skips Python triple-quoted docstrings, strings & comments (ONLY reports real call line!)
+        cal_py = memir.find_callers(str(self.repo), "audit_unit_readiness")
+        self.assertIn("callers audit_unit_readiness (1 files [1 prod], 1 sites)", cal_py)
+        self.assertIn("[unit_auditor:run_full_audit]", cal_py)
+        self.assertNotIn("Example:", cal_py)
+        self.assertNotIn("commented_out", cal_py)
+        self.assertNotIn("unit_auditor.py:4", cal_py)
+        self.assertNotIn("unit_auditor.py:7", cal_py)
+
+        # 3. callers: skips Luau --[[ ... ]] block comments and -- inline comments (ONLY reports TriggerAttack!)
+        cal_lua = memir.find_callers(str(self.repo), "SetCombatStyle")
+        self.assertIn("callers SetCombatStyle (1 files [1 prod], 1 sites)", cal_lua)
+        self.assertIn("[CombatAnimationService:CombatAnimationService.TriggerAttack]", cal_lua)
+        self.assertNotIn("Blade", cal_lua)
+        self.assertNotIn("InlineComment", cal_lua)
+
+        # 4. Audit pass-2 regressions: case-insensitive .GIT, top-level vs method disambiguation,
+        # Python newline-separated import + tuple, Rust lifetimes, and extensionless file fallback
+        with self.assertRaises(ValueError):
+            memir.ensure_within_root(str(self.repo), ".GIT/HEAD")
+
+        _write(
+            self.repo,
+            "src/core/shadow.py",
+            "from src.core.unit_auditor import audit_unit_readiness\n"
+            "(a, b) = (1, 2)\n\n"
+            "def run():\n"
+            "    return 'top'\n\n"
+            "class Runner:\n"
+            "    def run(self):\n"
+            "        return 'method'\n",
+        )
+        sl_top = memir.slice_target(str(self.repo), "src/core/shadow.py:run")
+        self.assertIn("return 'top'", sl_top)
+        self.assertNotIn("return 'method'", sl_top)
+        # Ensure `from ... import audit_unit_readiness\n(a, b) = (1, 2)` is NOT treated as a call!
+        cal_py2 = memir.find_callers(str(self.repo), "audit_unit_readiness")
+        self.assertNotIn("shadow.py", cal_py2)
+
+        _write(
+            self.repo,
+            "src/core/lifetimes.rs",
+            "pub fn target_rs(s: &str) -> usize { s.len() }\n"
+            "pub fn use_life<'a>(x: &'a str) -> usize { target_rs(x) }\n",
+        )
+        cal_rs = memir.find_callers(str(self.repo), "target_rs")
+        self.assertIn("lifetimes.rs:2", cal_rs)
+
+        # Extensionless file in repo root must NOT shadow canonical module `build:compile_step`
+        _write(self.repo, "build", "not-a-code-file\n")
+        _write(self.repo, "src/core/build.py", "def compile_step():\n    return 42\n")
+        sl_build = memir.slice_target(str(self.repo), "build:compile_step")
+        self.assertIn("return 42", sl_build)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

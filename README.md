@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 1.1.1](https://img.shields.io/badge/version-1.1.1-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
+[![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#policy-compliance--safety)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -16,7 +16,7 @@ English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [How
 
 ---
 
-**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. `v1.1.1` combines an **Auto Split-Privilege Architecture** (**3 ultra-compact flat-schema tools, `2,779 B` total — ~1.9× smaller than 5-tool plugins**) with the built-in **MemIR v1.1 Dual-Use Project IR & RepoMap engine**: a **static zero-exec read-only tool `cm_read`** (`1,171 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) for pure-ASCII call-trees, exact caller lookup, handoff packs, symbol slices, batched searches, and fair-quota diffs, paired with a persistent Python REPL (`py_exec` `1,140 B` + `py_reset` `468 B`) packing **26 preloaded helpers**, selective code translators, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
+**CodeModeAgy** is a zero-dependency, policy-compliant local [MCP](https://modelcontextprotocol.io/) server and Antigravity plugin for **Google Antigravity** (Desktop 2.0, IDE, and CLI `agy`) — and any standard MCP stdio host. `v1.1.2` combines an **Auto Split-Privilege Architecture** (**3 ultra-compact flat-schema tools, `2,779 B` total — ~1.9× smaller than 5-tool plugins**) with the built-in **MemIR v1.1 Dual-Use Project IR & RepoMap engine**: a **static zero-exec read-only tool `cm_read`** (`1,171 B`, `readOnlyHint: true`, safe for Plan Mode, auto-allow rules, and small models) for pure-ASCII call-trees, exact caller lookup, handoff packs, symbol slices, batched searches, and fair-quota diffs, paired with a persistent Python REPL (`py_exec` `1,140 B` + `py_reset` `468 B`) packing **26 preloaded helpers**, selective code translators, a 16-session `/swarm` isolation pool, a sub-200 ms `SessionStart` hook, and a self-contained plugin CLI for sandboxed terminals — without patching client binaries or bypassing Antigravity's built-in safety evaluations.
 
 | Flagship 2-Project A/B Build | MemIR v1.1 Monorepo Map (306 Files) | Auto Split-Privilege Schema | Spills & Client Intrusion |
 | :---: | :---: | :---: | :---: |
@@ -98,7 +98,7 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git to ~/.gemini/tools
 
 AI coding agents lose most wall-clock time not to token generation, but to **serial tool round-trips, cloud safety reviews on fragmented calls, oversized raw tool dumps, environment mismatches, and multi-agent collisions**. CodeModeAgy eliminates these bottlenecks directly:
 
-| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.1.1`) Eliminates It |
+| Bottleneck in Real Coding Sessions | How CodeModeAgy (`v1.1.2`) Eliminates It |
 |---|---|
 | **Serial cloud safety reviews & fragmented calls** | Consolidates `>= 2` searches, outlines, multi-file edits + `verify`, or up to 12 concurrent checks into **1 `cm_read` / `py_exec` call** (cutting `N` serial reviews down to `1`). |
 | **Blind exploration & handoffs on large repos** | Built-in **MemIR v1.1** (`cm_read(op="map")`) renders a pure-ASCII call-graph & topology map (`<= 8.8 KB`, `141.5 ms` warm on 306 files), pinpoints exact `callers:<sym>` lines, and packs `handoff:<task>` bundles (`!RULE`/`!BUG` + inline short bodies) for subagents or post-`/compact` recovery. |
@@ -397,7 +397,7 @@ python -u /path/to/CodeModeAgy/memir/server.py   # standalone ir_read (1,010B) +
 
 ## Swarm & Terminal Sandbox CLI
 
-`CodeModeAgy v1.1.1` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
+`CodeModeAgy v1.1.2` is built for parallel **Antigravity `/swarm`** sessions and strict **Terminal Sandbox** environments:
 
 1. **16-Session Concurrent Pool with Safe LRU Eviction (`server.py`):** Up to 16 parallel worker sessions run concurrently on separate threads and isolated Python subprocesses. When full, the oldest idle session is evicted automatically instead of failing with `Too many active sessions`.
 2. **Automatic Collision Isolation on `default`:** Even if two Swarm workers forget to pass `session="<worker-name>"` and invoke `py_exec` simultaneously from two different worktrees, `server.py` detects the live collision and auto-routes the second worker into a deterministic `wt_<worktree>` session — zero blocking, zero cross-worktree `cwd`/RAM corruption.
@@ -469,7 +469,7 @@ Antigravity enforces a shared token budget (`customization_budget`) across skill
 
 - **Official interfaces only:** Uses standard Antigravity extension surfaces (`mcp_config.json`, `plugin.json`, `hooks.json`, `rules/AGENTS.md`) and standard MCP stdio JSON-RPC `2025-06-18`. Zero client binary patching or safety-check bypassing.
 - **Execution boundary honesty (`py_exec` vs `cm_read`):** `readOnlyHint: true` on `cm_read` and `ir_read` is MCP metadata for host policy/UX — not an OS security sandbox. Server-side code guarantees zero `exec()` and zero disk writes inside `cm_read`/`ir_read`, and `--readonly` physically removes `py_exec`/`ir_write` from `tools/list` and rejects calls to them. In default `--split` mode, **`py_exec` executes arbitrary Python at host user privilege** (same trust boundary as built-in `run_command`); for untrusted repositories or strict compliance environments, use `--readonly` or run inside an OS container/VM.
-- **Workspace write boundary, symlink/junction & `.git` guard:** Both `apply_edits` (`cm_helpers.py`) and all `memir/` reads/writes (`ensure_within_root`, `atomic_write_text`, `read_slice_text`, `discover_files`, `ir_write`) resolve symlinks and Windows directory junctions (`realpath()` up to the nearest existing ancestor), normalize case, block `../`, outside absolute paths, NUL bytes, Windows ADS (`file:stream`), and **block reads/writes inside `.git/`**. Standalone `memir/server.py` also supports `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) and enforces a `256 KB` write payload cap.
+- **Workspace write/read boundary, symlink/junction & `.git` guard:** `apply_edits`, `read_slices`, `outline`, `cm_read`, and all `memir/` reads/writes (`ensure_within_root`, `atomic_write_text`, `read_slice_text`, `discover_files`, `ir_write`) resolve symlinks and Windows directory junctions (`realpath()` up to the nearest existing ancestor), normalize case, block `../`, outside absolute paths, NUL bytes, Windows ADS (`file:stream`), and **block reads/writes inside `.git/`** (including Windows `.git.` trailing dots). Standalone `memir/server.py` also supports `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) and enforces a `256 KB` write payload cap.
 - **Hardened translators & read-only `git`:** MemIR translators (`data_api`, `scene_ci`) default to `dry_run=True`, refuse overwriting files lacking `@memir:begin..end` markers, and strictly sanitize generated SQL/Python/TypeScript identifiers, JSON-escaped JS routes, and CI workflow YAML env/project names against template injection. `git()` and `git_diff_summary()` allow only read-only subcommands with `GIT_OPTIONAL_LOCKS=0`, `-c core.fsmonitor=false`, `-c protocol.ext.allow=never`.
 - **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero background network auto-updates, zero data sent to external servers, and zero per-step blocking hooks (`SessionStart` fails open cleanly).
 
@@ -530,10 +530,10 @@ Each worker passes `session="<worker-name>"` (hinted automatically by `SessionSt
 ## Development & Verification
 
 ```bash
-# Run full 38-group MCP JSON-RPC, Swarm, .venv, diff & sandbox CLI test suite
+# Run full 39-group MCP JSON-RPC, Swarm, .venv, diff, slices & sandbox CLI test suite
 python -u test_client.py
 
-# Run 9-group MemIR v1.1.1 call-graph, hash cache, handoff, translator, security & MCP test suite
+# Run 10-group MemIR v1.1.2 call-graph, hash cache, handoff, translator, security & MCP test suite
 python -u tests/test_memir.py
 
 # Run reproducible local & transcript benchmark kit on any repo or deterministic fixture

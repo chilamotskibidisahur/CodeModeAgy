@@ -1,9 +1,11 @@
 """Canonical <mod>:<Class.func> addressing, cross-file callgraph resolution & symbol slicing."""
 from __future__ import annotations
 
+import io
 import os
 import re
-from typing import Dict, List, Optional, Tuple
+import tokenize
+from typing import Dict, List, Optional, Set, Tuple
 
 from .syntax import IRFile, IRSymbol
 
@@ -196,13 +198,139 @@ def build_callgraph(files: List[IRFile]) -> Dict[str, IRSymbol]:
 _LINE_SPEC_RE = re.compile(r"^(.+):(\d+)(?:-(\d+))?$")
 
 
+def _format_slice_lines(root_abs: str, full: str, start: int, end: int) -> str:
+    try:
+        with open(full, "r", encoding="utf-8", errors="replace") as fh:
+            lines = fh.readlines()
+    except OSError as exc:
+        return "[error] %s" % exc
+    total = len(lines)
+    s_idx = max(1, min(start, total)) if total else 1
+    e_idx = max(s_idx, min(end, total)) if total else 0
+    rel_disp = os.path.relpath(full, root_abs).replace("\\", "/")
+    out = ["# %s L%d-%d (of %d)" % (rel_disp, s_idx, e_idx, total)]
+    for i in range(s_idx, e_idx + 1):
+        out.append("%d: %s" % (i, lines[i - 1].rstrip("\r\n")))
+    return "\n".join(out)
+
+
+def split_file_and_symbol_spec(target: str) -> Optional[Tuple[str, str]]:
+    """Split 'path/to/file.luau:Class.fn' or 'C:/repo/file.py:fn' -> (file_part, sym_part), ignoring line ranges."""
+    t = (target or "").strip()
+    if not t or _LINE_SPEC_RE.match(t):
+        return None
+    drive, rest = os.path.splitdrive(t)
+    if ":" not in rest:
+        return None
+    left_rest, sym_part = rest.rsplit(":", 1)
+    file_part = (drive + left_rest).strip()
+    sym_part = sym_part.strip()
+    if not file_part or not sym_part:
+        return None
+    return file_part, sym_part
+
+
+def _match_symbol_in_file(symbols: List[IRSymbol], sym_part: str) -> Tuple[Optional[IRSymbol], Optional[str]]:
+    """Match sym_part ('Class.fn' or 'fn') against one file's extracted symbols without suffix hijack."""
+    exact_local = [s for s in symbols if s.local_key == sym_part]
+    if len(exact_local) == 1:
+        return exact_local[0], None
+    if len(exact_local) > 1:
+        return None, "Ambiguous symbol %r; specify one of: %s" % (sym_part, ", ".join(s.local_key for s in exact_local[:6]))
+
+    exact_name = [s for s in symbols if s.name == sym_part]
+    if len(exact_name) == 1:
+        return exact_name[0], None
+    if len(exact_name) > 1:
+        return None, "Ambiguous symbol %r; specify one of: %s" % (sym_part, ", ".join(s.local_key for s in exact_name[:6]))
+
+    s_low = sym_part.lower()
+    ci_local = [s for s in symbols if s.local_key.lower() == s_low]
+    if len(ci_local) == 1:
+        return ci_local[0], None
+    if len(ci_local) > 1:
+        return None, "Ambiguous symbol %r; specify one of: %s" % (sym_part, ", ".join(s.local_key for s in ci_local[:6]))
+
+    ci_name = [s for s in symbols if s.name.lower() == s_low]
+    if len(ci_name) == 1:
+        return ci_name[0], None
+    if len(ci_name) > 1:
+        return None, "Ambiguous symbol %r; specify one of: %s" % (sym_part, ", ".join(s.local_key for s in ci_name[:6]))
+
+    suffix = [s for s in symbols if s.local_key.lower().endswith("." + s_low)]
+    if len(suffix) == 1:
+        return suffix[0], None
+    if len(suffix) > 1:
+        return None, "Ambiguous symbol %r; specify one of: %s" % (sym_part, ", ".join(s.local_key for s in suffix[:6]))
+    return None, None
+
+
+def try_fast_single_file_slice(root: str, target: str, max_lines: int = 120) -> Optional[str]:
+    """O(1) single-file fast path for 'file:L1-L2' and 'path/to/file.ext:fn' (avoids full-repo scan)."""
+    from .cache import ensure_within_root
+    from .extractor import CODE_EXT_LANG, extract_file
+
+    t = (target or "").strip()
+    if not t:
+        return "[error] Empty slice target."
+    root_abs = os.path.abspath(root)
+
+    # 1. Explicit file:L1[-L2]
+    m = _LINE_SPEC_RE.match(t)
+    if m:
+        rel = m.group(1)
+        s = max(1, int(m.group(2)))
+        e = max(s, int(m.group(3))) if m.group(3) else min(s + 59, s + max_lines - 1)
+        try:
+            full = ensure_within_root(root_abs, rel, block_git=True)
+        except ValueError as exc:
+            return "[error] %s" % str(exc).replace("Blocked path", "Blocked read")
+        if not os.path.isfile(full):
+            return "[missing file] %s" % rel
+        return _format_slice_lines(root_abs, full, s, e)
+
+    # 2. Explicit path/to/file.ext:symbol (only when left side looks like a file path or exists directly)
+    pair = split_file_and_symbol_spec(t)
+    if not pair:
+        return None
+    file_part, sym_part = pair
+    looks_like_path = ("." in os.path.basename(file_part)) or ("/" in file_part) or ("\\" in file_part)
+    if not looks_like_path:
+        return None
+    try:
+        full = ensure_within_root(root_abs, file_part, block_git=True)
+    except ValueError as exc:
+        return "[error] %s" % str(exc).replace("Blocked path", "Blocked read")
+
+    if not os.path.isfile(full):
+        _, ext = os.path.splitext(file_part)
+        if ext.lower() in CODE_EXT_LANG and ("/" in file_part or "\\" in file_part):
+            return "[missing file] %s" % file_part
+        return None
+
+    rel = os.path.relpath(full, root_abs).replace("\\", "/")
+    ir_file = extract_file(root_abs, rel)
+    if ir_file is None:
+        if not looks_like_path:
+            return None
+        return "[error] Unsupported or unreadable file for symbol slicing: %s" % rel
+    hit, ambig_err = _match_symbol_in_file(ir_file.symbols, sym_part)
+    if hit is not None:
+        end = min(hit.end_line, hit.start_line + max_lines - 1)
+        return _format_slice_lines(root_abs, full, hit.start_line, end)
+    if ambig_err:
+        return "[error] %s in %s" % (ambig_err, rel)
+    avail = ", ".join(s.local_key for s in ir_file.symbols[:8])
+    return "[error] Symbol %r not found in %s%s" % (sym_part, rel, (" (available: %s)" % avail) if avail else "")
+
+
 def resolve_slice_target(
     root: str,
     target: str,
     by_id: Dict[str, IRSymbol],
     max_lines: int = 120,
 ) -> Tuple[Optional[str], int, int, Optional[str]]:
-    """Resolve either 'path/to/file.py:10-40' OR canonical symbol ID 'mod:Class.func' to (rel_path, start, end, error)."""
+    """Resolve 'path/to/file.py:10-40', 'path/to/file.py:fn', OR canonical symbol ID 'mod:Class.func'."""
     t = (target or "").strip()
     if not t:
         return None, 0, 0, "Empty slice target."
@@ -220,6 +348,23 @@ def resolve_slice_target(
         sym = by_id[t]
         end = min(sym.end_line, sym.start_line + max_lines - 1)
         return sym.rel_path, sym.start_line, end, None
+
+    # 2b. Relative file path + symbol name (e.g. src/core/engine.py:create_order or .github/ci.py:run)
+    pair = split_file_and_symbol_spec(t)
+    if pair:
+        file_part, sym_part = pair
+        norm_fp = re.sub(r"^(?:\./)+", "", file_part.replace("\\", "/")).lstrip("/").lower()
+        file_syms = [
+            s for s in by_id.values()
+            if s.rel_path.replace("\\", "/").lower() == norm_fp
+            or s.rel_path.replace("\\", "/").lower().endswith("/" + norm_fp)
+        ]
+        if file_syms:
+            hit, ambig_err = _match_symbol_in_file(file_syms, sym_part)
+            if hit is not None:
+                return hit.rel_path, hit.start_line, min(hit.end_line, hit.start_line + max_lines - 1), None
+            if ambig_err:
+                return None, 0, 0, ambig_err
 
     # 3. Suffix / case-insensitive unique match (e.g. WorkflowEngine.move_task or move_task)
     t_low = t.lower()
@@ -254,19 +399,7 @@ def read_slice_text(root: str, target: str, by_id: Dict[str, IRSymbol], max_line
         return "[error] %s" % msg
     if not os.path.isfile(full):
         return "[missing file] %s" % rel
-    try:
-        with open(full, "r", encoding="utf-8", errors="replace") as fh:
-            lines = fh.readlines()
-    except OSError as exc:
-        return "[error] %s" % exc
-    total = len(lines)
-    s_idx = max(1, min(start, total)) if total else 1
-    e_idx = max(s_idx, min(end, total)) if total else 0
-    rel_disp = os.path.relpath(full, root_abs).replace("\\", "/")
-    out = ["# %s L%d-%d (of %d)" % (rel_disp, s_idx, e_idx, total)]
-    for i in range(s_idx, e_idx + 1):
-        out.append("%d: %s" % (i, lines[i - 1].rstrip("\r\n")))
-    return "\n".join(out)
+    return _format_slice_lines(root_abs, full, start, end)
 
 
 def read_slices_batch(
@@ -275,8 +408,9 @@ def read_slices_batch(
     by_id: Dict[str, IRSymbol],
     max_lines: int = 120,
     max_chars: int = 8800,
+    precomputed: Optional[Dict[str, str]] = None,
 ) -> str:
-    """Read multiple canonical symbol IDs or file:L1-L2 ranges in 1 call within max_chars."""
+    """Read multiple canonical symbol IDs, 'path/file.ext:fn', or 'file:L1-L2' ranges in 1 call within max_chars."""
     from .syntax import slice_utf8_bytes
 
     cleaned: List[str] = []
@@ -287,15 +421,155 @@ def read_slices_batch(
                 cleaned.append(p)
     if not cleaned:
         return "[error] No slice targets provided."
+    pre = precomputed or {}
     if len(cleaned) == 1:
-        return slice_utf8_bytes(read_slice_text(root, cleaned[0], by_id, max_lines=max_lines), max_chars)
+        txt = pre.get(cleaned[0])
+        if txt is None:
+            txt = read_slice_text(root, cleaned[0], by_id, max_lines=max_lines)
+        return slice_utf8_bytes(txt, max_chars)
 
     per_cap = max(350, (max_chars - 120) // len(cleaned))
     blocks: List[str] = []
     for tgt in cleaned[:12]:
-        txt = read_slice_text(root, tgt, by_id, max_lines=max_lines)
+        txt = pre.get(tgt)
+        if txt is None:
+            txt = read_slice_text(root, tgt, by_id, max_lines=max_lines)
         blocks.append(slice_utf8_bytes(txt, per_cap, suffix="\n... [slice capped]"))
     return slice_utf8_bytes("\n\n".join(blocks), max_chars)
+
+
+def _find_python_call_lines(content: str, bare_name: str) -> Optional[Set[int]]:
+    """Use Python stdlib tokenize to locate real `bare_name(` call lines, skipping all docstrings, strings & comments."""
+    try:
+        tokens = [
+            tok for tok in tokenize.generate_tokens(io.StringIO(content).readline)
+            if tok.type not in (tokenize.NL, tokenize.INDENT, tokenize.DEDENT, tokenize.COMMENT, tokenize.ENCODING, tokenize.ENDMARKER)
+        ]
+    except (tokenize.TokenError, IndentationError, SyntaxError):
+        return None
+    hit_lines: Set[int] = set()
+    n = len(tokens)
+    for i, tok in enumerate(tokens):
+        if tok.type == tokenize.NAME and tok.string == bare_name:
+            if i > 0 and tokens[i - 1].type == tokenize.NAME and tokens[i - 1].string in ("def", "class"):
+                continue
+            if i + 1 < n and tokens[i + 1].type == tokenize.OP and tokens[i + 1].string == "(":
+                hit_lines.add(tok.start[0])
+    return hit_lines
+
+
+_RUST_CHAR_LIT_RE = re.compile(r"'(?:\\(?:u\{[0-9A-Fa-f_]+\}|x[0-9A-Fa-f]{2}|.)|[^'\\])'")
+
+
+def _strip_comments_and_strings_lines(lines: List[str], lang: str) -> List[str]:
+    """Strip block/line comments & string literals per line (preserving line indices) for non-Python call-site scanning."""
+    is_lua = lang in ("lua", "luau")
+    is_hash = lang in ("python", "shell", "powershell", "gdscript")
+    has_triple = lang in ("python", "gdscript")
+    is_rust = lang == "rust"
+    out: List[str] = []
+    in_c_block = False
+    lua_eq: Optional[int] = None  # None when not inside --[=[ ... ]=] or [=[ ... ]=]
+    py_triple: Optional[str] = None
+
+    for raw in lines:
+        buf: List[str] = []
+        i = 0
+        n = len(raw)
+        quote: Optional[str] = None
+        while i < n:
+            if in_c_block:
+                end_idx = raw.find("*/", i)
+                if end_idx == -1:
+                    break
+                in_c_block = False
+                i = end_idx + 2
+                buf.append(" ")
+                continue
+            if lua_eq is not None:
+                close_seq = "]" + ("=" * lua_eq) + "]"
+                end_idx = raw.find(close_seq, i)
+                if end_idx == -1:
+                    break
+                lua_eq = None
+                i = end_idx + len(close_seq)
+                buf.append(" ")
+                continue
+            if py_triple is not None:
+                end_idx = raw.find(py_triple, i)
+                if end_idx == -1:
+                    break
+                py_triple = None
+                i = end_idx + 3
+                buf.append(" ")
+                continue
+            if quote is not None:
+                ch = raw[i]
+                if ch == "\\" and i + 1 < n:
+                    i += 2
+                    continue
+                if ch == quote:
+                    quote = None
+                i += 1
+                continue
+
+            ch = raw[i]
+            if is_lua:
+                if raw.startswith("--", i):
+                    m_long = re.match(r"--\[(=*)\[", raw[i:])
+                    if m_long:
+                        lua_eq = len(m_long.group(1))
+                        i += len(m_long.group(0))
+                        continue
+                    break  # single-line Lua comment
+                m_lstr = re.match(r"\[(=*)\[", raw[i:]) if ch == "[" else None
+                if m_lstr:
+                    lua_eq = len(m_lstr.group(1))
+                    i += len(m_lstr.group(0))
+                    buf.append(" ")
+                    continue
+            elif is_hash:
+                if ch == "#":
+                    break
+                if has_triple and (raw.startswith('"""', i) or raw.startswith("'''", i)):
+                    py_triple = raw[i : i + 3]
+                    i += 3
+                    buf.append(" ")
+                    continue
+            else:
+                if raw.startswith("//", i):
+                    break
+                if raw.startswith("/*", i):
+                    in_c_block = True
+                    i += 2
+                    buf.append(" ")
+                    continue
+
+            if ch == '"':
+                quote = ch
+                i += 1
+                buf.append(" ")
+                continue
+            if ch == "'":
+                if is_rust:
+                    m_rc = _RUST_CHAR_LIT_RE.match(raw, i)
+                    if m_rc:
+                        i = m_rc.end()
+                        buf.append(" ")
+                        continue
+                    # Rust lifetime token (e.g. 'a, 'static): keep scanning normally!
+                    buf.append(ch)
+                    i += 1
+                    continue
+                quote = ch
+                i += 1
+                buf.append(" ")
+                continue
+
+            buf.append(ch)
+            i += 1
+        out.append("".join(buf))
+    return out
 
 
 def find_caller_sites(
@@ -306,7 +580,7 @@ def find_caller_sites(
     max_chars: int = 7800,
     max_sites: int = 40,
 ) -> str:
-    """Find exact call-site file paths, line numbers, enclosing symbols, and snippets for target."""
+    """Find exact call-site file paths, line numbers, enclosing symbols, and snippets for target (comment/docstring-free)."""
     from .cache import ensure_within_root
     from .syntax import ascii_sanitize, slice_utf8_bytes
 
@@ -349,27 +623,40 @@ def find_caller_sites(
         if bare_name not in content:
             continue
         lines = content.splitlines()
+        py_hit_lines: Optional[Set[int]] = None
+        clean_lines: Optional[List[str]] = None
+        if f.lang == "python":
+            py_hit_lines = _find_python_call_lines(content, bare_name)
+        if py_hit_lines is None:
+            clean_lines = _strip_comments_and_strings_lines(lines, f.lang)
+
         # Map line -> enclosing symbol quickly
         for idx, raw_ln in enumerate(lines):
             lineno = idx + 1
             if (f.rel_path, lineno) in def_spans:
                 continue
+            if py_hit_lines is not None:
+                if lineno not in py_hit_lines:
+                    continue
+            else:
+                code_ln = clean_lines[idx] if clean_lines is not None else raw_ln
+                if not code_ln.strip():
+                    continue
+                if def_kw_re.match(code_ln) and bare_name in code_ln:
+                    continue
+                if not call_re.search(code_ln):
+                    continue
             stripped = raw_ln.strip()
-            if not stripped or stripped.startswith(("//", "--", "#", "/*", "*")):
-                continue
-            if def_kw_re.match(raw_ln) and bare_name in raw_ln:
-                continue
-            if call_re.search(raw_ln):
-                enclosing = ""
-                for s in f.symbols:
-                    if s.start_line <= lineno <= s.end_line:
-                        enclosing = s.sym_id
-                        break
-                snip = ascii_sanitize(stripped, allow_utf8_payload=True)
-                if len(snip) > 96:
-                    snip = snip[:93] + "..."
-                sites_by_file.setdefault(f.rel_path, []).append((lineno, enclosing, snip))
-                total_sites += 1
+            enclosing = ""
+            for s in f.symbols:
+                if s.start_line <= lineno <= s.end_line:
+                    enclosing = s.sym_id
+                    break
+            snip = ascii_sanitize(stripped, allow_utf8_payload=True)
+            if len(snip) > 96:
+                snip = snip[:93] + "..."
+            sites_by_file.setdefault(f.rel_path, []).append((lineno, enclosing, snip))
+            total_sites += 1
 
     # Production files before test files, then higher site count
     ordered_files = sorted(

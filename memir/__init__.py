@@ -17,7 +17,14 @@ from .cache import (
     save_snapshot,
     update_cache,
 )
-from .callgraph import build_callgraph, find_caller_sites, read_slice_text, read_slices_batch, resolve_slice_target
+from .callgraph import (
+    build_callgraph,
+    find_caller_sites,
+    read_slice_text,
+    read_slices_batch,
+    resolve_slice_target,
+    try_fast_single_file_slice,
+)
 from .extractor import clear_parse_cache, detect_stack_and_profile, discover_files, extract_file
 from .handoff import lint_symbol_names, pack_handoff
 from .memory import apply_memory_delta, load_memory, render_memory
@@ -33,7 +40,7 @@ from .syntax import (
 )
 from .translators import CompileResult, TranslatorAdapter, compile_ir, get_adapter, list_adapters, register_adapter
 
-__version__ = "1.1.1"
+__version__ = "1.1.2"
 
 
 def extract_project(root: str = ".") -> Tuple[IRDocument, Dict[str, IRSymbol]]:
@@ -87,15 +94,40 @@ def repo_map(
 
 
 def slice_target(root: str, target: str, max_lines: int = 120, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """Read exact body for one or comma-separated canonical symbol IDs ('mod:Class.func') or 'file:start-end'."""
-    _, by_id = extract_project(root)
-    return read_slices_batch(root, [target], by_id, max_lines=max_lines, max_chars=max_chars)
+    """Read exact body for one or comma-separated symbol IDs ('mod:Class.func'), 'path/file.ext:fn', or 'file:start-end'."""
+    return slice_targets(root, [target], max_lines=max_lines, max_chars=max_chars)
 
 
 def slice_targets(root: str, targets: Sequence[str], max_lines: int = 120, max_chars: int = DEFAULT_MAX_CHARS) -> str:
-    """Read multiple symbol IDs or file:L1-L2 ranges in a single zero-spill call."""
+    """Read multiple symbol IDs, 'path/file.ext:fn', or 'file:L1-L2' ranges in 1 zero-spill call (single-file fast path)."""
+    cleaned = []
+    for raw in targets or []:
+        for part in str(raw).split(","):
+            p = part.strip()
+            if p and p not in cleaned:
+                cleaned.append(p)
+    if not cleaned:
+        return "[error] No slice targets provided."
+
+    # Try O(1) single-file fast path before scanning the entire repository
+    fast_hits = {}
+    need_project = False
+    for tgt in cleaned[:12]:
+        res = try_fast_single_file_slice(root, tgt, max_lines=max_lines)
+        if res is not None:
+            fast_hits[tgt] = res
+        else:
+            need_project = True
+
+    if not need_project:
+        if len(cleaned) == 1:
+            return slice_utf8_bytes(fast_hits[cleaned[0]], max_chars)
+        per_cap = max(350, (max_chars - 120) // len(cleaned))
+        blocks = [slice_utf8_bytes(fast_hits[t], per_cap, suffix="\n... [slice capped]") for t in cleaned[:12]]
+        return slice_utf8_bytes("\n\n".join(blocks), max_chars)
+
     _, by_id = extract_project(root)
-    return read_slices_batch(root, list(targets), by_id, max_lines=max_lines, max_chars=max_chars)
+    return read_slices_batch(root, cleaned, by_id, max_lines=max_lines, max_chars=max_chars, precomputed=fast_hits)
 
 
 def find_callers(root: str, target: str, max_chars: int = DEFAULT_MAX_CHARS) -> str:

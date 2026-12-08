@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
-[![Version 1.1.1](https://img.shields.io/badge/version-1.1.1-2ea44f)](#3-mcp-tool--26-helper-nạp-sẵn)
+[![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#3-mcp-tool--26-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#tuân-thủ-chính-sách--an-toàn)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
@@ -16,7 +16,7 @@
 
 ---
 
-**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.1.1` kết hợp **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** (**3 tool schema phẳng siêu gọn `2,779 B` — nhẹ hơn ~1.9× so với plugin 5 tool**) cùng lõi **MemIR v1.1 (Dual-Use Project IR & RepoMap)** tích hợp sẵn: tool đọc tĩnh không `exec()` **`cm_read`** (`1,171 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) dựng bản đồ call-graph thuần ASCII, truy vết `callers:`, đóng gói `handoff:`, cắt lát theo mã hàm, tìm kiếm gom lô & diff chia quota — đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset` `468 B`) chứa **26 helper nạp sẵn**, bộ dịch sinh code có chọn lọc, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
+**CodeModeAgy** là [MCP](https://modelcontextprotocol.io/) server và plugin cục bộ **0 dependency**, tuân thủ hoàn toàn chuẩn mở rộng của **Google Antigravity** (Desktop 2.0, IDE và CLI `agy`) — đồng thời tương thích mọi MCP stdio host chuẩn. Bản `v1.1.2` kết hợp **Kiến trúc Tự Động Tách Quyền (Auto Split-Privilege)** (**3 tool schema phẳng siêu gọn `2,779 B` — nhẹ hơn ~1.9× so với plugin 5 tool**) cùng lõi **MemIR v1.1 (Dual-Use Project IR & RepoMap)** tích hợp sẵn: tool đọc tĩnh không `exec()` **`cm_read`** (`1,171 B`, `readOnlyHint: true`, an toàn cho Plan Mode, auto-allow và model nhỏ) dựng bản đồ call-graph thuần ASCII, truy vết `callers:`, đóng gói `handoff:`, cắt lát theo mã hàm, tìm kiếm gom lô & diff chia quota — đi cùng phiên Python REPL sống (`py_exec` `1,140 B` + `py_reset` `468 B`) chứa **26 helper nạp sẵn**, bộ dịch sinh code có chọn lọc, pool 16 phiên `/swarm`, hook `SessionStart` `< 200 ms` và CLI khép kín chạy xuyên Terminal Sandbox — **không patch binary client hay lách kiểm duyệt an toàn của Antigravity**.
 
 | Benchmark Dựng 2 Dự Án Thật (Flagship) | MemIR v1.1 Monorepo (306 File) | Schema Tự Động Tách Quyền | Tràn Spill & Can thiệp Client |
 | :---: | :---: | :---: | :---: |
@@ -98,7 +98,7 @@ Clone https://github.com/chilamotskibidisahur/CodeModeAgy.git vào ~/.gemini/too
 
 Độ trễ thực tế của AI coding agent hiếm khi đến từ tốc độ sinh chữ, mà chủ yếu do **vòng lặp gọi tool rời rạc qua kiểm duyệt cloud, tràn dữ liệu đầu ra, lệch môi trường `.venv` và xung đột giữa nhiều agent**. CodeModeAgy xử lý trực tiếp từng nút thắt đó:
 
-| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.1.1`) giải quyết |
+| Nút thắt thực tế khi code | Cách CodeModeAgy (`v1.1.2`) giải quyết |
 |---|---|
 | **Kiểm duyệt cloud tuần tự trên lệnh rời rạc** | Gom `>= 2` tìm kiếm, outline nhiều file, sửa nhiều file + `verify`, hoặc tối đa 12 lệnh check song song vào **1 lượt `cm_read` / `py_exec`** (giảm `N` lượt review xuống `1`). |
 | **Mò mẫm repo hàng trăm file & bàn giao subagent** | Lõi **MemIR v1.1** (`cm_read(op="map")`) dựng bản đồ call-graph thuần ASCII (`<= 8.8 KB`, `141.5 ms` warm trên 306 file), tìm chính xác dòng gọi `callers:<sym>` và đóng gói `handoff:<task>` (`!RULE`/`!BUG` + thân hàm ngắn) cho subagent hoặc khôi phục sau `/compact`. |
@@ -397,7 +397,7 @@ python -u /path/to/CodeModeAgy/memir/server.py   # MCP độc lập ir_read (1,0
 
 ## Hỗ trợ `/swarm` & Terminal Sandbox CLI
 
-`CodeModeAgy v1.1.1` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
+`CodeModeAgy v1.1.2` được thiết kế chuẩn cho phiên **Antigravity `/swarm`** đa agent và môi trường bật **Terminal Sandbox**:
 
 1. **Pool 16 phiên song song có LRU tự dọn (`server.py`):** Tối đa 16 worker chạy đồng thời trên tiến trình Python độc lập; khi đầy sẽ tự dọn phiên rảnh cũ nhất thay vì báo lỗi `Too many active sessions`.
 2. **Tự cô lập khi đụng độ trên `default`:** Ngay cả khi 2 worker Swarm quên truyền `session="<tên>"` và gọi `py_exec` cùng lúc từ 2 worktree khác nhau, `server.py` tự tách worker thứ 2 sang phiên `wt_<worktree>` — không khóa lẫn nhau và không bao giờ ghi đè `cwd`/RAM.
@@ -469,7 +469,7 @@ Antigravity áp hạn mức token chung (`customization_budget`) cho tổng skil
 
 - **Chỉ dùng giao diện chính thức:** Xây dựng hoàn toàn trên API mở rộng chuẩn của Antigravity (`mcp_config.json`, `plugin.json`, `hooks.json`, `rules/AGENTS.md`) và MCP stdio JSON-RPC `2025-06-18`. Không patch binary client, không lách kiểm duyệt an toàn.
 - **Minh bạch biên thực thi (`py_exec` vs `cm_read`):** `readOnlyHint: true` trên `cm_read` và `ir_read` là metadata giúp host xử lý chính sách/UX — **không phải sandbox bảo mật cấp OS**. Ở tầng server, `cm_read`/`ir_read` cam kết 0 `exec()` và 0 ghi đĩa, còn cờ `--readonly` gỡ hẳn `py_exec`/`ir_write` khỏi `tools/list` và từ chối mọi yêu cầu gọi. Ở chế độ mặc định `--split`, **`py_exec` thực thi Python ngang quyền user hệ điều hành** (cùng mức tin cậy với `run_command`); với repo không tin cậy hoặc môi trường tuân thủ nghiêm ngặt, hãy bật `--readonly` hoặc chạy trong container/VM của OS.
-- **Khóa phạm vi workspace, chống symlink/junction & bảo vệ `.git`:** Cả `apply_edits` (`cm_helpers.py`) lẫn toàn bộ đọc/ghi của `memir/` (`ensure_within_root`, `atomic_write_text`, `read_slice_text`, `discover_files`, `ir_write`) đều giải quyết symlink & Windows directory junction (`realpath()` tới thư mục cha gần nhất), chuẩn hóa chữ hoa/thường, chặn `../`, đường dẫn tuyệt đối ngoài workspace, byte NUL, Windows ADS (`file:stream`) và **chặn đọc/ghi vào `.git/`**. Bản `memir/server.py` độc lập hỗ trợ thêm `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) và giới hạn trần `256 KB` payload ghi.
+- **Khóa phạm vi workspace, chống symlink/junction & bảo vệ `.git`:** `apply_edits`, `read_slices`, `outline`, `cm_read` cùng toàn bộ đọc/ghi của `memir/` (`ensure_within_root`, `atomic_write_text`, `read_slice_text`, `discover_files`, `ir_write`) đều giải quyết symlink & Windows directory junction (`realpath()` tới thư mục cha gần nhất), chuẩn hóa chữ hoa/thường, chặn `../`, đường dẫn tuyệt đối ngoài workspace, byte NUL, Windows ADS (`file:stream`) và **chặn đọc/ghi vào `.git/`** (gồm cả `.git.` đuôi chấm trên Windows). Bản `memir/server.py` độc lập hỗ trợ thêm `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) và giới hạn trần `256 KB` payload ghi.
 - **Bộ dịch chống injection & lệnh `git` chỉ đọc cứng hóa:** Các bộ dịch MemIR (`data_api`, `scene_ci`) mặc định `dry_run=True`, từ chối ghi đè file thiếu marker `@memir:begin..end`, đồng thời lọc nghiêm ngặt định danh SQL/Python/TypeScript, escape JSON cho route JS và lọc tên biến môi trường/dự án trong YAML CI chống chèn mã. `git()` và `git_diff_summary()` chỉ cho phép lệnh đọc với `GIT_OPTIONAL_LOCKS=0`, `-c core.fsmonitor=false`, `-c protocol.ext.allow=never`.
 - **100% cục bộ & 0 dependency:** Không cài gói `pip`, không gửi telemetry, không tự tải/ghi đè code ngầm qua mạng, không có hook chặn từng bước (`SessionStart` luôn fail-open).
 
@@ -530,10 +530,10 @@ Mỗi worker truyền `session="<tên-worker>"` (được `SessionStart` gợi �
 ## Phát triển & Kiểm thử
 
 ```bash
-# Chạy trọn bộ 38 nhóm test MCP JSON-RPC, Swarm, .venv, diff và sandbox CLI
+# Chạy trọn bộ 39 nhóm test MCP JSON-RPC, Swarm, .venv, diff, slices và sandbox CLI
 python -u test_client.py
 
-# Chạy bộ 9 nhóm test MemIR v1.1.1 (call-graph, hash cache, handoff, bộ dịch, bảo mật & MCP)
+# Chạy bộ 10 nhóm test MemIR v1.1.2 (call-graph, hash cache, handoff, bộ dịch, bảo mật & MCP)
 python -u tests/test_memir.py
 
 # Chạy bộ tái lập benchmark độc lập trên fixture chuẩn hoặc repo OSS bất kỳ

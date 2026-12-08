@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Comprehensive test suite for CodeModeAgy v1.1.1 over MCP stdio JSON-RPC."""
+"""Comprehensive test suite for CodeModeAgy v1.1.2 over MCP stdio JSON-RPC."""
 import json
 import os
 import subprocess
@@ -41,7 +41,7 @@ def main():
 
     init = rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "test"}})
     print("initialize:", init["result"]["serverInfo"], "| protocol:", init["result"]["protocolVersion"])
-    assert init["result"]["serverInfo"]["version"] == "1.1.1", init
+    assert init["result"]["serverInfo"]["version"] == "1.1.2", init
 
     tools_raw = rpc(2, "tools/list")["result"]["tools"]
     tools = [t["name"] for t in tools_raw]
@@ -100,7 +100,7 @@ def main():
                     "tr = tree('.', max_depth=2)\n"
                     "st = state()\n"
                     "assert 'server.py' in py_files and 'worker.py' in py_files, py_files\n"
-                    "assert any('1.1.1' in h[2] for h in hits), hits\n"
+                    "assert any('1.1.2' in h[2] for h in hits), hits\n"
                     "assert isinstance(pj, dict) and 'name' in pj, pj\n"
                     "assert 'plugin/' in tr, tr\n"
                     "assert 'Session RAM:' in st and 'py_files' in st, st\n"
@@ -1296,14 +1296,84 @@ def main():
         assert r_hint["result"]["isError"] is False and "[missing file]" in hint_txt and ("cwd" in hint_txt), hint_txt
         print("v1.0.1 CLI multi-arg prefix search + cm_read cwd auto-inference: OK")
 
+        # 39. v1.1.2: .git read block in slices/outline, grep(paths=...), slices paths=['f:a-b'] fallback,
+        # relative files:/count: output with summary header, and fast path/file.luau:fn slicing
+        # 39a: cm_read(op='slices') & cm_read(op='outline') MUST block .git/HEAD!
+        r_git_sl = rpc(85, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": mega_dir, "ranges": [".git/HEAD:1-5"]}})
+        git_sl_txt = r_git_sl["result"]["content"][0]["text"]
+        assert "Blocked read inside .git" in git_sl_txt and "ref:" not in git_sl_txt, git_sl_txt
+
+        r_git_out = rpc(86, "tools/call", {"name": "cm_read", "arguments": {"op": "outline", "cwd": mega_dir, "paths": [".git/HEAD"]}})
+        git_out_txt = r_git_out["result"]["content"][0]["text"]
+        assert "Blocked read inside .git" in git_out_txt, git_out_txt
+
+        # 39b: py_exec grep(..., paths=['src/core', 'src/ui']) works without TypeError!
+        r_g_paths = rpc(87, "tools/call", {"name": "py_exec", "arguments": {
+            "cwd": mega_dir,
+            "code": (
+                "import os\n"
+                "g1 = grep('TARGET_MOD_99', paths=['src/core'], output_mode='files_with_matches')\n"
+                "g2 = grep('TARGET_MOD_99', paths=['src/core', 'src/ui'], output_mode='files_with_matches')\n"
+                "assert len(g1) == 20 and len(g2) == 30, (len(g1), len(g2))\n"
+                "assert not any(os.path.isabs(p) for p in g2), g2[:3]\n"
+                "print('GREP_PATHS_OK', len(g1), len(g2))"
+            ),
+        }})
+        assert r_g_paths["result"]["isError"] is False and "GREP_PATHS_OK 20 30" in r_g_paths["result"]["content"][0]["text"], r_g_paths
+
+        # 39c: cm_read(op='slices', paths=['src/core/c_00.luau:1-2']) falls back cleanly to line slice AND supports file:fn!
+        r_p_sl = rpc(88, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": mega_dir, "paths": ["src/core/c_00.luau:1-2"]}})
+        p_sl_txt = r_p_sl["result"]["content"][0]["text"]
+        assert r_p_sl["result"]["isError"] is False and "[missing file]" not in p_sl_txt and "1: local function run_00" in p_sl_txt, p_sl_txt
+
+        r_fn_sl = rpc(89, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": mega_dir, "ranges": ["src/core/c_00.luau:run_00"]}})
+        fn_sl_txt = r_fn_sl["result"]["content"][0]["text"]
+        assert r_fn_sl["result"]["isError"] is False and "local function run_00" in fn_sl_txt, fn_sl_txt
+
+        # 39d: files: / count: return compact workspace-relative paths (NO repeated abs root prefix) + '# [N files]' header!
+        r_rel_s = rpc(90, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": mega_dir, "paths": ["src"], "patterns": ["files:TARGET_MOD_99", "count:TARGET_MOD_99"]}})
+        rel_s_txt = r_rel_s["result"]["content"][0]["text"]
+        mega_posix = mega_dir.replace("\\", "/")
+        assert "# [30 files]" in rel_s_txt and "# [30 files, 30 matches]" in rel_s_txt, rel_s_txt
+        assert mega_posix not in rel_s_txt and "src/core/c_00.luau" in rel_s_txt, rel_s_txt
+
+        # 39e: Audit pass-2 regressions: case-insensitive .GIT/HEAD, JSON query .git bypass, search '..' escape,
+        # comma-split bypass, grep(root=mega_dir, paths=['src/core']), and multi-dir glob/fuzzy
+        r_git_ci = rpc(92, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": mega_dir, "ranges": [".GIT/HEAD:1-5,src/core/c_00.luau:run_00"]}})
+        git_ci_txt = r_git_ci["result"]["content"][0]["text"]
+        assert "Blocked read inside .git" in git_ci_txt and "ref:" not in git_ci_txt, git_ci_txt
+
+        r_json_git = rpc(93, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": mega_dir, "pattern": '{"type":"text","pattern":"ref:","root":".git/HEAD"}'}})
+        assert r_json_git["result"]["isError"] is True and ".git" in r_json_git["result"]["content"][0]["text"], r_json_git
+
+        r_esc_s = rpc(94, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": mega_dir, "paths": [".."], "pattern": "text:TARGET_MOD_99"}})
+        assert r_esc_s["result"]["isError"] is True and "outside workspace root" in r_esc_s["result"]["content"][0]["text"], r_esc_s
+
+        r_g_root_paths = rpc(95, "tools/call", {"name": "py_exec", "arguments": {
+            "cwd": drepo,
+            "code": (
+                "g_sub = grep('TARGET_MOD_99', root=%r, paths=['src/core'], output_mode='files_with_matches')\n"
+                "g_exact = grep('TARGET_MOD_99', root=%r, paths=['src/core', 'src/ui'], limit=30, output_mode='files_with_matches')\n"
+                "assert len(g_sub) == 20, len(g_sub)\n"
+                "assert len(g_exact) == 30 and not getattr(g_exact, 'truncated', False), (len(g_exact), getattr(g_exact, 'truncated', None))\n"
+                "print('GREP_ROOT_PATHS_OK', len(g_sub), len(g_exact))"
+            ) % (mega_dir, mega_dir),
+        }})
+        assert r_g_root_paths["result"]["isError"] is False and "GREP_ROOT_PATHS_OK 20 30" in r_g_root_paths["result"]["content"][0]["text"], r_g_root_paths
+
+        r_md_glob = rpc(96, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": mega_dir, "paths": ["src/core", "src/ui"], "patterns": ["glob:*"]}})
+        md_glob_txt = r_md_glob["result"]["content"][0]["text"]
+        assert r_md_glob["result"]["isError"] is False and "# [30 files]" in md_glob_txt and "notes.md" not in md_glob_txt, md_glob_txt
+        print("v1.1.2 .git slices guard + grep(paths=) + slices paths fallback + relative files:/count: + file:fn: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
-        rpc(84, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        rpc(91, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 
     proc.stdin.close()
     proc.wait(timeout=10)
     print("server exit:", proc.returncode)
     assert proc.returncode == 0
-    print("ALL V1.1.1 CHECKS PASSED")
+    print("ALL V1.1.2 CHECKS PASSED")
 
 
 if __name__ == "__main__":
