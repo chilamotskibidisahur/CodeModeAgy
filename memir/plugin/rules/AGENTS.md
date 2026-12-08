@@ -1,6 +1,6 @@
 # MemIR v1.0 — Tokenizer-Native Project IR & Naming Rules
 
-> **Core Discipline:** Keep reads pure-ASCII, zero-spill (`<= 8,800 B`), and read-only via `ir_read`. Never overwrite hand-written user logic when using `ir_write(op="compile")`.
+> **Core Discipline:** Keep reads pure-ASCII, zero-spill (`<= 8,800 B`), and read-only via `ir_read`. Never overwrite hand-written user logic when using `ir_write(op="compile")`. Never dump full small files through an 8.8 KB-capped REPL — use parallel built-in `read_file` for whole small files (`<= 8`-file repos) and `ir_read(op="map"|"callers"|"slice"|"handoff")` on `>= 15`-file repos.
 
 ## 1. Tool Routing
 
