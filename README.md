@@ -15,7 +15,7 @@ English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [Ben
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="CodeModeAgy split-pane demo: cm_read ASCII RepoMap + py_exec batched atomic edits & pytest" width="900">
+  <img src="docs/demo.svg" width="960" alt="How CodeModeAgy & MemIR prune a 306-file repo into a 1-hop call-tree and patch in 1 round-trip" />
 </p>
 
 A local [MCP](https://modelcontextprotocol.io/) server that pairs a **static read-only ASCII RepoMap (`cm_read`)** with a **persistent Python REPL (`py_exec`)** in just **3 flat-schema tools (`2.7 KB` total)**. Built for **Google Antigravity**, and works out-of-the-box with **Claude Code, Cursor, Codex, and any stdio MCP host**.

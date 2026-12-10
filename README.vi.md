@@ -15,7 +15,7 @@
 </div>
 
 <p align="center">
-  <img src="docs/demo.gif" alt="CodeModeAgy split-pane demo: cm_read ASCII RepoMap + py_exec batched atomic edits & pytest" width="900">
+  <img src="docs/demo.svg" width="960" alt="Cách CodeModeAgy & MemIR tỉa repo 306 file thành call-tree 1-hop và vá + test trong 1 lượt gọi" />
 </p>
 
 Một [MCP](https://modelcontextprotocol.io/) server cục bộ kết hợp **bản đồ RepoMap thuần ASCII chỉ đọc (`cm_read`)** với **phiên Python REPL sống (`py_exec`)** chỉ trong **3 tool schema phẳng (`2.7 KB` tổng)**. Thiết kế tối ưu cho **Google Antigravity**, và chạy mượt ngay lập tức với **Claude Code, Cursor, Codex cùng mọi MCP stdio host chuẩn**.
