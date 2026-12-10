@@ -18,6 +18,87 @@ MEMIR_DIR_NAME = ".memir"
 CACHE_FILE_NAME = "cache.json"
 SNAPSHOT_FILE_NAME = "snapshot.json"
 
+_SENSITIVE_DIRS = {".ssh", ".gnupg", ".aws", ".kube"}
+_SENSITIVE_EXACT_NAMES = {
+    ".env",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "_netrc",
+    ".htpasswd",
+    ".pgpass",
+    ".my.cnf",
+    ".git-credentials",
+    ".dockerconfigjson",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "master.key",
+    "credentials.json",
+    "client_secret.json",
+    "service_account.json",
+    "service-account.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.toml",
+    "secrets.ini",
+    "credentials.yml.enc",
+}
+_SAFE_ENV_SUFFIXES = (
+    ".example",
+    ".sample",
+    ".template",
+    ".dist",
+    ".defaults",
+    ".schema",
+    ".spec",
+    ".md",
+    ".txt",
+)
+_SENSITIVE_EXTS = {
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".kdbx",
+    ".ovpn",
+    ".ppk",
+}
+
+
+def is_sensitive_path(path_str: str) -> bool:
+    """Return True if path targets a credential directory or sensitive secret file (unless CODEMODE_ALLOW_SECRETS=1)."""
+    if os.environ.get("CODEMODE_ALLOW_SECRETS") == "1" or not path_str:
+        return False
+    norm = os.path.abspath(path_str).replace("\\", "/").lower()
+    raw_segs = [s for s in norm.split("/") if s]
+    segs = [s.rstrip(". ") if os.name == "nt" else s for s in raw_segs]
+    for seg in segs:
+        if seg in _SENSITIVE_DIRS:
+            return True
+    if not segs:
+        return False
+    base = segs[-1]
+    if base in _SENSITIVE_EXACT_NAMES:
+        return True
+    if base.startswith(".env.") and not any(base.endswith(sfx) for sfx in _SAFE_ENV_SUFFIXES):
+        return True
+    _, ext = os.path.splitext(base)
+    if ext in _SENSITIVE_EXTS:
+        return True
+    if base.endswith(".json") and (
+        base.startswith("client_secret")
+        or base.startswith("client-secret")
+        or base.startswith("service-account")
+        or base.startswith("service_account")
+    ):
+        return True
+    return False
+
 
 def _has_git_component(path_str: str) -> bool:
     """Return True if any path component equals '.git' (case-folded for macOS/Windows + Windows trailing dots/spaces)."""
@@ -53,8 +134,8 @@ def _resolve_real_with_ancestors(abs_path: str) -> str:
     return os.path.join(os.path.realpath(probe), *reversed(tail_parts))
 
 
-def ensure_within_root(root: str, target_path: str, block_git: bool = True) -> str:
-    """Resolve target_path (including symlinks & junctions) and raise ValueError if it escapes root or touches .git."""
+def ensure_within_root(root: str, target_path: str, block_git: bool = True, block_secrets: bool = True) -> str:
+    """Resolve target_path (including symlinks & junctions) and raise ValueError if it escapes root, touches .git, or targets secrets."""
     if not isinstance(target_path, str) or not target_path.strip():
         raise ValueError("Blocked empty target path.")
     if "\x00" in target_path:
@@ -74,6 +155,11 @@ def ensure_within_root(root: str, target_path: str, block_git: bool = True) -> s
 
     if block_git and (_has_git_component(full) or _has_git_component(real_target)):
         raise ValueError("Blocked path inside .git directory: %s" % target_path)
+
+    if block_secrets and (is_sensitive_path(full) or is_sensitive_path(real_target)):
+        raise ValueError(
+            "Blocked sensitive secret file (set CODEMODE_ALLOW_SECRETS=1 to override): %s" % target_path
+        )
 
     return full
 

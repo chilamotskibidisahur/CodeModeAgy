@@ -27,6 +27,10 @@ import time
 
 SKIP_DIRS = {
     ".git",
+    ".ssh",
+    ".gnupg",
+    ".aws",
+    ".kube",
     "node_modules",
     "__pycache__",
     ".venv",
@@ -193,7 +197,9 @@ _HARDENED_GIT_PREFIX = [
     "-c",
     "core.quotePath=false",
     "-c",
-    "diff.external=",
+    "diff.noprefix=false",
+    "-c",
+    "diff.mnemonicPrefix=false",
     "-c",
     "gpg.program=false",
     "-c",
@@ -338,6 +344,143 @@ def _format_output_path(full_path, cwd_abs):
     return full_path.replace("\\", "/")
 
 
+_SENSITIVE_DIRS = {".ssh", ".gnupg", ".aws", ".kube"}
+_SENSITIVE_EXACT_NAMES = {
+    ".env",
+    ".npmrc",
+    ".pypirc",
+    ".netrc",
+    "_netrc",
+    ".htpasswd",
+    ".pgpass",
+    ".my.cnf",
+    ".git-credentials",
+    ".dockerconfigjson",
+    "id_rsa",
+    "id_ed25519",
+    "id_ecdsa",
+    "id_dsa",
+    "master.key",
+    "credentials.json",
+    "client_secret.json",
+    "service_account.json",
+    "service-account.json",
+    "secrets.json",
+    "secrets.yaml",
+    "secrets.yml",
+    "secrets.toml",
+    "secrets.ini",
+    "credentials.yml.enc",
+}
+_SAFE_ENV_SUFFIXES = (
+    ".example",
+    ".sample",
+    ".template",
+    ".dist",
+    ".defaults",
+    ".schema",
+    ".spec",
+    ".md",
+    ".txt",
+)
+_SENSITIVE_EXTS = {
+    ".pem",
+    ".key",
+    ".p12",
+    ".pfx",
+    ".jks",
+    ".keystore",
+    ".kdbx",
+    ".ovpn",
+    ".ppk",
+}
+_RG_SECRET_EXCLUDES = (
+    "!.env",
+    "!*.pem",
+    "!*.key",
+    "!*.p12",
+    "!*.pfx",
+    "!*.jks",
+    "!*.keystore",
+    "!*.kdbx",
+    "!*.ovpn",
+    "!*.ppk",
+    "!id_rsa",
+    "!id_ed25519",
+    "!id_ecdsa",
+    "!id_dsa",
+    "!master.key",
+    "!.npmrc",
+    "!.pypirc",
+    "!.netrc",
+    "!_netrc",
+    "!.git-credentials",
+    "!.htpasswd",
+    "!.pgpass",
+    "!.my.cnf",
+    "!.dockerconfigjson",
+    "!credentials.json",
+    "!credentials.yml.enc",
+    "!client_secret*.json",
+    "!client-secret*.json",
+    "!service-account*.json",
+    "!service_account*.json",
+    "!secrets.json",
+    "!secrets.yaml",
+    "!secrets.yml",
+    "!secrets.toml",
+    "!secrets.ini",
+)
+
+
+def _secrets_allowed():
+    return os.environ.get("CODEMODE_ALLOW_SECRETS") == "1"
+
+
+def _is_sensitive_path(path_str):
+    """Return True if path points to a credential directory or sensitive secret file (unless CODEMODE_ALLOW_SECRETS=1)."""
+    if _secrets_allowed() or not path_str:
+        return False
+    norm = os.path.abspath(path_str).replace("\\", "/").lower()
+    raw_segs = [s for s in norm.split("/") if s]
+    segs = [s.rstrip(". ") if os.name == "nt" else s for s in raw_segs]
+    for seg in segs:
+        if seg in _SENSITIVE_DIRS:
+            return True
+    if not segs:
+        return False
+    base = segs[-1]
+    if base in _SENSITIVE_EXACT_NAMES:
+        return True
+    if base.startswith(".env.") and not any(base.endswith(sfx) for sfx in _SAFE_ENV_SUFFIXES):
+        return True
+    _, ext = os.path.splitext(base)
+    if ext in _SENSITIVE_EXTS:
+        return True
+    if base.endswith(".json") and (
+        base.startswith("client_secret")
+        or base.startswith("client-secret")
+        or base.startswith("service-account")
+        or base.startswith("service_account")
+    ):
+        return True
+    return False
+
+
+def _should_skip_sensitive(full_path):
+    if _secrets_allowed():
+        return False
+    if _is_sensitive_path(full_path):
+        return True
+    try:
+        real_p = _resolve_real_path_safe(os.path.abspath(full_path))
+        if _is_sensitive_path(real_p):
+            return True
+    except OSError:
+        return True
+    return False
+
+
 def _has_git_component(path_str):
     """Return True if any path segment equals '.git' (case-folded for macOS/Windows + Windows trailing dots/spaces)."""
     norm = os.path.abspath(path_str).replace("\\", "/").lower()
@@ -387,6 +530,8 @@ def _validate_safe_read_path(raw_path, root_abs, enforce_root=False):
     real_full = _resolve_real_path_safe(full)
     if _has_git_component(full) or _has_git_component(real_full):
         return None, "[error] Blocked read inside .git directory: %s" % raw_path
+    if _is_sensitive_path(full) or _is_sensitive_path(real_full):
+        return None, "[error] Blocked read of sensitive secret file (set CODEMODE_ALLOW_SECRETS=1 to override): %s" % raw_path
     root_real = os.path.realpath(root_abs)
     if not is_abs:
         if not _is_subpath(full, root_abs) or not _is_subpath(real_full, root_real):
@@ -509,6 +654,8 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore
             full = os.path.join(root_abs, rel_root.replace("/", os.sep))
             out_path = _format_output_path(full, cwd_abs)
             if _matches_any_glob(name, rel_root, out_path, patterns):
+                if _should_skip_sensitive(full):
+                    continue
                 if not os.path.isfile(full):
                     continue
                 if collect_cap and len(collected) >= collect_cap:
@@ -526,6 +673,8 @@ def find_files(pattern="*", root=".", limit=200, sort_by=None, respect_gitignore
                 rel_root = os.path.relpath(full, root_abs).replace("\\", "/")
                 out_path = _format_output_path(full, cwd_abs)
                 if _matches_any_glob(name, rel_root, out_path, patterns):
+                    if _should_skip_sensitive(full):
+                        continue
                     if collect_cap and len(collected) >= collect_cap:
                         sys.stderr.write(
                             "[code-mode] find_files truncated at limit=%d (pass limit=0 or higher for all)\n"
@@ -564,6 +713,8 @@ def fuzzy_files(query, root=".", limit=30, respect_gitignore=True, display_root=
     scored = []
 
     def _score_candidate(name, full):
+        if _should_skip_sensitive(full):
+            return
         out_path = _format_output_path(full, cwd_abs)
         low_path = out_path.lower()
         low_name = name.lower()
@@ -641,6 +792,8 @@ def _grep_with_rg(
     fixed_strings,
     respect_gitignore=True,
 ):
+    if _should_skip_sensitive(root_abs):
+        return SearchList()
     rg_bin = shutil.which("rg")
     if not rg_bin:
         return None
@@ -666,6 +819,9 @@ def _grep_with_rg(
             cmd.extend(["-g", g])
     for sd in sorted(SKIP_DIRS):
         cmd.extend(["-g", "!" + sd + "/**"])
+    if not _secrets_allowed():
+        for sg in _RG_SECRET_EXCLUDES:
+            cmd.extend(["--iglob", sg])
     cmd.extend(["--", pattern, root_abs])
     try:
         proc = subprocess.run(
@@ -687,7 +843,10 @@ def _grep_with_rg(
         if not line:
             continue
         if output_mode == "files_with_matches":
-            item = _format_output_path(os.path.abspath(line), cwd_abs)
+            abs_p = os.path.abspath(line)
+            if _should_skip_sensitive(abs_p):
+                continue
+            item = _format_output_path(abs_p, cwd_abs)
         elif output_mode == "count":
             idx = line.rfind(":")
             if idx == -1:
@@ -697,14 +856,20 @@ def _grep_with_rg(
                 cnt = int(cnt_s)
             except ValueError:
                 continue
-            item = (_format_output_path(os.path.abspath(fpath), cwd_abs), cnt)
+            abs_p = os.path.abspath(fpath)
+            if _should_skip_sensitive(abs_p):
+                continue
+            item = (_format_output_path(abs_p, cwd_abs), cnt)
         else:
             # Windows drive letter safe split: C:\foo\bar.py:12:text or C:\foo\bar.py-12-text
             m = re.match(r"^((?:[A-Za-z]:)?[^:\r\n]+?)([:\-])(\d+)\2(.*)$", line)
             if not m:
                 continue
             fpath, _sep, lno, body = m.groups()
-            item = (_format_output_path(os.path.abspath(fpath), cwd_abs), int(lno), body.strip()[:220])
+            abs_p = os.path.abspath(fpath)
+            if _should_skip_sensitive(abs_p):
+                continue
+            item = (_format_output_path(abs_p, cwd_abs), int(lno), body.strip()[:220])
         if limit and len(hits) >= limit:
             hits.truncated = True
             sys.stderr.write(
@@ -824,6 +989,8 @@ def grep(
     hits = SearchList()
 
     if os.path.isfile(root_abs):
+        if _should_skip_sensitive(root_abs):
+            return hits
         candidate_files = [_format_output_path(root_abs, cwd_abs)]
     else:
         primary_globs = user_globs or ft_globs or ["*"]
@@ -950,14 +1117,23 @@ def grep_out(pattern, ignore_case=True, limit=100, source=None, context=0):
 
 
 def read_json(path):
-    """Read and parse a UTF-8 (or UTF-8 BOM) JSON file."""
+    """Read and parse a UTF-8 (or UTF-8 BOM) JSON file (blocks sensitive secret files by default)."""
+    abs_p = os.path.abspath(str(path))
+    if _should_skip_sensitive(abs_p):
+        raise ValueError(
+            "Blocked read of sensitive secret file (set CODEMODE_ALLOW_SECRETS=1 to override): %s" % path
+        )
     with open(path, "r", encoding="utf-8-sig") as fh:
         return json.load(fh)
 
 
 def tree(root=".", max_depth=3, limit=200):
-    """Return a compact directory tree string, skipping common noise dirs."""
+    """Return a compact directory tree string, skipping common noise dirs and sensitive secret files."""
     root_abs = os.path.abspath(root)
+    if _should_skip_sensitive(root_abs):
+        raise ValueError(
+            "Blocked tree inside sensitive credential directory (set CODEMODE_ALLOW_SECRETS=1 to override): %s" % root
+        )
     lines = [os.path.basename(root_abs) or root_abs]
     truncated = False
 
@@ -972,7 +1148,7 @@ def tree(root=".", max_depth=3, limit=200):
             )
         except OSError:
             return
-        entries = [e for e in entries if e not in SKIP_DIRS]
+        entries = [e for e in entries if e not in SKIP_DIRS and not _should_skip_sensitive(os.path.join(cur, e))]
         for idx, name in enumerate(entries):
             if len(lines) >= limit:
                 truncated = True
@@ -1052,11 +1228,51 @@ def _validate_readonly_git_args(tokens):
         )
 
     rest = tokens[1:]
+    _SECRET_DIFF_PREFIX_FLAGS = ("--no-prefix", "--mnemonic-prefix", "--src-prefix", "--dst-prefix")
+    _SECRET_GREP_HIDE_FLAGS = ("-h", "--no-filename", "--heading", "--break", "--open-files-in-pager")
     for tok in rest:
         low = tok.lower()
         for bad in _DANGEROUS_GIT_GLOBAL_PREFIXES:
             if low == bad or low.startswith(bad + "="):
                 raise ValueError("Disallowed git option '%s' in read-only git()." % tok)
+        if not _secrets_allowed():
+            if sub in ("diff", "show", "log"):
+                for pf in _SECRET_DIFF_PREFIX_FLAGS:
+                    if low == pf or low.startswith(pf + "="):
+                        raise ValueError(
+                            "Disallowed git diff prefix flag '%s' while secret redaction is active (set CODEMODE_ALLOW_SECRETS=1 to override)."
+                            % tok
+                        )
+            elif sub == "grep":
+                for gf in _SECRET_GREP_HIDE_FLAGS:
+                    if low == gf or low.startswith(gf + "="):
+                        raise ValueError(
+                            "Disallowed git grep flag '%s' while secret redaction is active (set CODEMODE_ALLOW_SECRETS=1 to override)."
+                            % tok
+                        )
+            elif sub == "cat-file":
+                if low in ("-p", "blob", "--batch", "--batch-all-objects", "--textconv", "--filters") or low.startswith("--batch="):
+                    raise ValueError(
+                        "Blocked git cat-file blob dump '%s' while secret protection is active (set CODEMODE_ALLOW_SECRETS=1 to override)."
+                        % tok
+                    )
+        if not _secrets_allowed() and not tok.startswith("-"):
+            cand_parts = [tok]
+            stripped_magic = re.sub(r"^:\([^)]*\)", "", tok).lstrip(":!^/")
+            if stripped_magic:
+                cand_parts.append(stripped_magic)
+            if ":" in tok:
+                # Handle git rev:path specs such as HEAD:.env, HEAD:./.env, or :0:secrets.json
+                tail_p = tok.rsplit(":", 1)[-1]
+                if tail_p:
+                    cand_parts.append(tail_p)
+                    cand_parts.append(re.sub(r"^:\([^)]*\)", "", tail_p).lstrip(":!^/"))
+            for cp in cand_parts:
+                if cp and _is_sensitive_path(cp):
+                    raise ValueError(
+                        "Blocked git access to sensitive secret file (set CODEMODE_ALLOW_SECRETS=1 to override): '%s'."
+                        % tok
+                    )
 
     if sub == "branch":
         expect_val = False
@@ -1100,8 +1316,114 @@ def _validate_readonly_git_args(tokens):
     return [sub] + rest
 
 
+def _strip_diff_path_prefix(raw_p):
+    p = (raw_p or "").strip().strip('"').strip()
+    if p == "/dev/null":
+        return ""
+    if len(p) >= 2 and p[0] in "abciow" and p[1] == "/":
+        p = p[2:]
+    return p
+
+
+def _redact_git_diff_blocks(text, repo_top):
+    """Redact unified and combined (`diff --cc`) diff sections touching sensitive secret files."""
+    if not text or ("diff --git " not in text and "diff --cc " not in text and "diff --combined " not in text):
+        return text
+    diff_hdr_re = re.compile(r"^diff --(?:git|cc|combined) ")
+    commit_hdr_re = re.compile(r"^commit [0-9a-f]{7,}\b")
+    lines = text.splitlines()
+    out = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        ln = lines[i]
+        if diff_hdr_re.match(ln):
+            j = i + 1
+            while j < n and not diff_hdr_re.match(lines[j]) and not commit_hdr_re.match(lines[j]):
+                j += 1
+            block = lines[i:j]
+            paths_to_check = []
+            if ln.startswith("diff --cc "):
+                paths_to_check.append(_strip_diff_path_prefix(ln[10:]))
+            elif ln.startswith("diff --combined "):
+                paths_to_check.append(_strip_diff_path_prefix(ln[16:]))
+            else:
+                m = re.match(r'^diff --git ("[^"]+"|\S+)\s+("[^"]+"|\S+)$', ln)
+                if m:
+                    paths_to_check.append(_strip_diff_path_prefix(m.group(1)))
+                    paths_to_check.append(_strip_diff_path_prefix(m.group(2)))
+            for bl in block[1:12]:
+                if bl.startswith("--- "):
+                    paths_to_check.append(_strip_diff_path_prefix(bl[4:]))
+                elif bl.startswith("+++ "):
+                    paths_to_check.append(_strip_diff_path_prefix(bl[4:]))
+                elif bl.startswith(("rename from ", "rename to ", "copy from ", "copy to ")):
+                    paths_to_check.append(_strip_diff_path_prefix(bl.split(" ", 2)[2]))
+            is_sec = False
+            for p in paths_to_check:
+                if not p:
+                    continue
+                if _is_sensitive_path(p) or (repo_top and _should_skip_sensitive(os.path.join(repo_top, p))):
+                    is_sec = True
+                    break
+            if is_sec:
+                out.append(ln)
+                out.append("[redacted sensitive secret file diff; set CODEMODE_ALLOW_SECRETS=1 to inspect]")
+            else:
+                out.extend(block)
+            i = j
+        else:
+            out.append(ln)
+            i += 1
+    return "\n".join(out)
+
+
+def _filter_git_grep_output(text, repo_top):
+    """Drop git grep output lines originating from sensitive secret files (all output modes & context lines)."""
+    if not text:
+        return text
+    out = []
+    for ln in text.splitlines():
+        if ln == "--":
+            out.append(ln)
+            continue
+        cands = [ln]
+        if ":" in ln:
+            parts = ln.split(":", 2)
+            cands.append(parts[0])
+            if len(parts) >= 2:
+                cands.append(parts[1])
+        m_ctx = re.match(r"^([^:\r\n]+?)-\d+-", ln)
+        if m_ctx:
+            cands.append(m_ctx.group(1))
+        m_rev_ctx = re.match(r"^[^:\r\n]+:([^:\r\n]+?)-\d+-", ln)
+        if m_rev_ctx:
+            cands.append(m_rev_ctx.group(1))
+        blocked = False
+        for c in cands:
+            c = c.strip()
+            if not c:
+                continue
+            if _is_sensitive_path(c) or (repo_top and _should_skip_sensitive(os.path.join(repo_top, c))):
+                blocked = True
+                break
+        if not blocked:
+            out.append(ln)
+    return "\n".join(out)
+
+
+def _git_repo_toplevel(work_dir, timeout=5):
+    try:
+        p = _run_git_raw(["rev-parse", "--show-toplevel"], cwd=work_dir, timeout=timeout)
+        if p.returncode == 0 and p.stdout.strip():
+            return os.path.abspath(p.stdout.strip())
+    except Exception:
+        pass
+    return os.path.abspath(work_dir)
+
+
 def git(*args, cwd=None, timeout=15):
-    """Run a strict read-only git query safely (hardened, no index lock)."""
+    """Run a strict read-only git query safely (hardened, no index lock, secret-file redacted)."""
     tokens = []
     if len(args) == 1 and isinstance(args[0], str):
         tokens = shlex.split(args[0], posix=(os.name != "nt"))
@@ -1115,8 +1437,37 @@ def git(*args, cwd=None, timeout=15):
     git_bin = shutil.which("git")
     if not git_bin:
         raise RuntimeError("git executable not found on PATH.")
-    cmd = [git_bin] + _HARDENED_GIT_PREFIX + validated
     work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
+    sub = validated[0].lower()
+    if not _secrets_allowed() and sub == "show":
+        # Block raw blob SHA dumps (e.g., `git show <blob_sha>`) that bypass filename checks
+        for tok in validated[1:]:
+            if tok == "--":
+                break
+            if tok.startswith("-") or ":" in tok:
+                continue
+            try:
+                p_type = subprocess.run(
+                    [git_bin] + _HARDENED_GIT_PREFIX + ["cat-file", "-t", tok],
+                    cwd=work_dir,
+                    stdin=subprocess.DEVNULL,
+                    capture_output=True,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    timeout=5,
+                )
+                if p_type.returncode == 0 and p_type.stdout.strip() == "blob":
+                    raise ValueError(
+                        "Blocked git show on raw blob object (set CODEMODE_ALLOW_SECRETS=1 to override): '%s'."
+                        % tok
+                    )
+            except ValueError:
+                raise
+            except Exception:
+                pass
+    extra_safe_flags = ["--no-ext-diff", "--no-textconv"] if sub in ("diff", "show", "log") else []
+    cmd = [git_bin] + _HARDENED_GIT_PREFIX + [validated[0]] + extra_safe_flags + validated[1:]
     proc = subprocess.run(
         cmd,
         cwd=work_dir,
@@ -1131,6 +1482,11 @@ def git(*args, cwd=None, timeout=15):
     err = strip_ansi(proc.stderr)
     if proc.returncode != 0 and not out:
         raise RuntimeError("git %s failed (exit %d): %s" % (validated[0], proc.returncode, err.strip()))
+    if not _secrets_allowed() and out:
+        if sub in ("diff", "show", "log"):
+            out = _redact_git_diff_blocks(out, _git_repo_toplevel(work_dir))
+        elif sub == "grep":
+            out = _filter_git_grep_output(out, _git_repo_toplevel(work_dir))
     return (out + ("\n" + err if err.strip() and proc.returncode != 0 else "")).rstrip()
 
 _LOW_SIGNAL_DIFF_NAMES = frozenset({
@@ -1299,13 +1655,26 @@ def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=F
 
     code_entries = []
     bulky_entries = []
+    secret_entries = []
+    diff_base = _git_repo_toplevel(os.path.abspath(cwd) if cwd else os.getcwd())
     for item in entries:
-        if _is_low_signal_diff_path(item[0]):
+        if _is_sensitive_path(item[0]) or _should_skip_sensitive(os.path.join(diff_base, item[0])):
+            secret_entries.append(item)
+        elif _is_low_signal_diff_path(item[0]):
             bulky_entries.append(item)
         else:
             code_entries.append(item)
 
     footer_lines = []
+    if secret_entries:
+        footer_lines.append(
+            "[redacted %d sensitive secret file(s) from diff hunks; set CODEMODE_ALLOW_SECRETS=1 to inspect]"
+            % len(secret_entries)
+        )
+        for rel, _adds, _dels, _is_bin in secret_entries[:12]:
+            footer_lines.append("  - %s (secret file redacted)" % rel)
+        if len(secret_entries) > 12:
+            footer_lines.append("  ... (+%d more)" % (len(secret_entries) - 12))
     if bulky_entries:
         footer_lines.append("[deprioritized %d bulky/lockfile(s)]" % len(bulky_entries))
         for rel, adds, dels, is_bin in bulky_entries[:12]:
@@ -1341,7 +1710,7 @@ def git_diff_summary(rev="HEAD", paths=None, max_bytes=7800, context=2, staged=F
 
         if selected:
             patch_args = base_args + ["-U%d" % ctx, "--"] + selected
-            p_patch = _run_git_raw(patch_args, cwd=cwd, timeout=timeout)
+            p_patch = _run_git_raw(patch_args, cwd=diff_base, timeout=timeout)
             raw_patch = strip_ansi(p_patch.stdout)
 
             blocks = []
@@ -1948,23 +2317,24 @@ def _is_subpath(candidate, root_real):
 def _resolve_safe_write_path(raw_path, cwd_abs, allow_outside_cwd):
     if not raw_path or not isinstance(raw_path, str):
         raise ValueError("Edit entry missing valid 'path'.")
+    if "\x00" in raw_path:
+        raise ValueError("Blocked NUL byte in edit path.")
+    _, tail = os.path.splitdrive(raw_path)
+    if os.name == "nt" and ":" in tail:
+        raise ValueError("Blocked alternate data stream syntax in edit path: '%s'." % raw_path)
     cwd_real = os.path.realpath(cwd_abs)
     joined = raw_path if os.path.isabs(raw_path) else os.path.join(cwd_abs, raw_path)
     abs_path = os.path.abspath(joined)
+    real_target = _resolve_real_path_safe(abs_path)
 
-    # Check target & nearest existing ancestor against symlink escapes
-    if os.path.exists(abs_path) or os.path.islink(abs_path):
-        real_target = os.path.realpath(abs_path)
-    else:
-        probe = abs_path
-        tail_parts = []
-        while not os.path.exists(probe):
-            parent, base = os.path.split(probe)
-            if parent == probe:
-                break
-            tail_parts.append(base)
-            probe = parent
-        real_target = os.path.join(os.path.realpath(probe), *reversed(tail_parts))
+    ws_lock = (os.environ.get("CODEMODE_WORKSPACE_ROOT") or "").strip()
+    if ws_lock:
+        ws_real = os.path.realpath(os.path.abspath(ws_lock))
+        if not _is_subpath(real_target, ws_real):
+            raise ValueError(
+                "Blocked write outside CODEMODE_WORKSPACE_ROOT ('%s' -> '%s')."
+                % (raw_path, real_target)
+            )
 
     if not allow_outside_cwd:
         if not _is_subpath(abs_path, cwd_abs) or not _is_subpath(real_target, cwd_real):
@@ -1975,10 +2345,14 @@ def _resolve_safe_write_path(raw_path, cwd_abs, allow_outside_cwd):
             )
 
     # Always block writes inside .git internals unless explicitly opted out
-    if not allow_outside_cwd:
-        rel_parts = os.path.normcase(os.path.relpath(real_target, cwd_real)).split(os.sep)
-        if ".git" in rel_parts:
-            raise ValueError("Blocked write inside .git directory: '%s'." % raw_path)
+    if not allow_outside_cwd and (_has_git_component(abs_path) or _has_git_component(real_target)):
+        raise ValueError("Blocked write inside .git directory: '%s'." % raw_path)
+
+    if _is_sensitive_path(abs_path) or _is_sensitive_path(real_target):
+        raise ValueError(
+            "Blocked write to sensitive secret file (set CODEMODE_ALLOW_SECRETS=1 to override): '%s'."
+            % raw_path
+        )
 
     return abs_path, real_target, _format_output_path(abs_path, cwd_abs)
 

@@ -8,9 +8,10 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
 [![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#security--safety-boundaries)
+[![Privacy Policy](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%200%20telemetry-2ea44f)](PRIVACY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [Benchmarks](BENCHMARKS.md) · [Tools & MemIR](#the-3-mcp-tools--26-preloaded-helpers) · [Swarm & CLI](#swarm--terminal-sandbox-cli) · [Safety](#security--safety-boundaries) · [FAQ](#faq)
+English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [Benchmarks](BENCHMARKS.md) · [Tools & MemIR](#the-3-mcp-tools--26-preloaded-helpers) · [Swarm & CLI](#swarm--terminal-sandbox-cli) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [FAQ](#faq)
 
 </div>
 
@@ -67,13 +68,13 @@ git clone https://github.com/memir-dev/CodeModeAgy.git
   "mcpServers": {
     "code-mode": {
       "command": "python",
-      "args": ["-u", "/path/to/CodeModeAgy/server.py"]
+      "args": ["-u", "/path/to/CodeModeAgy/server.py", "--workspace-root", "/path/to/your/project"]
     }
   }
 }
 ```
 
-*(Pass `"--readonly"` in `args` to physically disable `py_exec` and expose only static `cm_read`.)*
+*(Add `"--readonly"` in `args` to physically disable `py_exec` and expose only static `cm_read`; omit `"--workspace-root"` if you work across multiple repositories. See [PRIVACY.md](PRIVACY.md) & [SECURITY.md](SECURITY.md) for Claude Desktop / Claude Code privacy-hardened profiles.)*
 
 ### Google Antigravity (Full Plugin + `SessionStart` Hook + Sandbox CLI)
 
@@ -204,10 +205,13 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 ## Security & Safety Boundaries
 
-- **Execution boundary honesty (`py_exec` vs `cm_read`):** `readOnlyHint: true` on `cm_read` and `ir_read` is MCP metadata for host policy/UX — not an OS security sandbox. Server-side code guarantees zero `exec()` and zero disk writes inside `cm_read`/`ir_read`, and `--readonly` physically removes `py_exec`/`ir_write` from `tools/list` and rejects calls to them. In default `--split` mode, **`py_exec` executes Python at host user privilege** (same trust tier as shell execution); for untrusted repositories or strict compliance environments, use `--readonly` or run inside an OS container/VM.
-- **Workspace boundary, symlink/junction & `.git` guards:** `apply_edits`, `read_slices`, `outline`, `cm_read`, and all `memir/` reads/writes resolve symlinks and Windows directory junctions (including dangling junctions via `lexists()` + `realpath()`), case-fold `.git` unconditionally (blocking `.GIT` on macOS and `.git.` trailing dots on Windows), and block `../`, outside paths, NUL bytes, and Windows ADS (`file:stream`). Standalone `memir/server.py` supports `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) and enforces a `256 KB` write payload cap.
-- **Injection-hardened translators & read-only `git`:** Translators default to `dry_run=True`, block `@memir:begin/end` marker injection, refuse overwriting files without markers, and sanitize SQL/Python/TS identifiers, JSON-escaped JS routes (`hasOwnProperty` lookup), and CI YAML env/project names. `git()` enforces a strict read-only subcommand allowlist with `GIT_OPTIONAL_LOCKS=0` and `-c core.fsmonitor=false`.
-- **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero background network calls, zero client binary patching.
+> **Privacy & Security Docs:** Read the full **[Privacy Policy (PRIVACY.md)](PRIVACY.md)** (data handling, tool-annotation alignment, zero telemetry, local retention & deletion) and **[Security Policy (SECURITY.md)](SECURITY.md)** (trust boundaries, hardened Claude configs, vulnerability reporting).
+
+- **Default secret & credential-file privacy guard:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `git_diff_summary`, and `git()` automatically block sensitive secret files by default — `.env` / `.env.*` *(while preserving non-secret templates like `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, and `.ssh`/`.aws`/`.gnupg`/`.kube` directories (resolved across symlinks & Windows junctions). Set `CODEMODE_ALLOW_SECRETS=1` only if you intentionally opt in locally.
+- **Execution boundary honesty (`py_exec` vs `cm_read`):** `readOnlyHint: true` on `cm_read` and `ir_read` is MCP metadata for host policy/UX — not an OS security sandbox. Server-side code guarantees zero `exec()` and zero disk writes inside `cm_read`/`ir_read`, and `--readonly` physically removes `py_exec`/`py_reset`/`ir_write` from `tools/list` and rejects calls to them. In default `--split` mode, **`py_exec` executes Python at host user privilege** (same trust tier as shell execution); for untrusted repositories or strict compliance environments, use `--readonly --workspace-root <dir>` or run inside an OS container/VM.
+- **Workspace boundary, symlink/junction & `.git` guards:** Both `server.py` and `memir/server.py` support `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`) to hard-pin all operations to a single project tree. `apply_edits`, `read_slices`, `outline`, `cm_read`, and all `memir/` reads/writes resolve symlinks and Windows directory junctions (including dangling junctions via `lexists()` + `realpath()`), case-fold `.git` unconditionally (blocking `.GIT` on macOS and `.git.` trailing dots on Windows), and block `../`, outside paths, NUL bytes, and Windows ADS (`file:stream`). Standalone `memir/server.py` also enforces a `256 KB` write payload cap.
+- **Injection-hardened translators & read-only `git`:** Translators default to `dry_run=True`, block `@memir:begin/end` marker injection, refuse overwriting files without markers, and sanitize SQL/Python/TS identifiers, JSON-escaped JS routes (`hasOwnProperty` lookup), and CI YAML env/project names. `git()` enforces a strict read-only subcommand allowlist, blocks secret-file git specs (e.g., `HEAD:.env`), and sets `GIT_OPTIONAL_LOCKS=0` + `-c core.fsmonitor=false`.
+- **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero remote servers, zero background network calls, zero client binary patching. Tool outputs travel only over local stdio JSON-RPC to your configured MCP client.
 
 <details>
 <summary><b>Environment variables</b></summary>
@@ -215,8 +219,10 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 | Environment Variable | Values / Default | Purpose |
 |---|---|---|
 | `CODEMODE_MODE` | `split` (default) \| `readonly` \| `minimal` | Selects server toolset: 3-tool split-privilege, hard read-only (`cm_read` only), or 2-tool minimal |
+| `CODEMODE_WORKSPACE_ROOT` | *(unset)* \| `<dir>` | Hard workspace-root lock for `server.py` (`--workspace-root`); disables global cwd inference & outside writes |
+| `CODEMODE_ALLOW_SECRETS` | `0` (default) \| `1` | Opt-in override to allow reading/searching/editing `.env` and secret key/credential files (blocked by default) |
 | `CODEMODE_TOOL_LOADING` | `auto` (default) \| `eager` \| `lazy` | Overrides Antigravity tool loading mode during `install_antigravity.py --write` |
-| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` to write outside `cwd` (blocked by default) |
+| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` to write outside `cwd` (blocked by default; disabled under `CODEMODE_WORKSPACE_ROOT`) |
 | `MEMIR_WORKSPACE_ROOT` | *(unset)* \| `<dir>` | Hard workspace-root lock for standalone `memir/server.py` (`--workspace-root`) |
 | `PYTHONUTF8` | `1` (auto-set in workers) | Ensures consistent UTF-8 I/O on Windows consoles & pipes |
 

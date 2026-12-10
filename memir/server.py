@@ -121,7 +121,7 @@ def _text_result(text: str, is_error: bool = False) -> dict:
 
 
 def _resolve_cwd(raw_cwd) -> tuple:
-    from memir.cache import _has_git_component
+    from memir.cache import _has_git_component, is_sensitive_path
 
     cwd = raw_cwd or WORKSPACE_ROOT or os.getcwd()
     if not isinstance(cwd, str) or not os.path.isdir(cwd):
@@ -130,6 +130,8 @@ def _resolve_cwd(raw_cwd) -> tuple:
     real_cwd = os.path.realpath(abs_cwd)
     if _has_git_component(abs_cwd) or _has_git_component(real_cwd):
         return None, "Blocked cwd inside .git directory: %s" % cwd
+    if is_sensitive_path(abs_cwd) or is_sensitive_path(real_cwd):
+        return None, "Blocked cwd inside sensitive credential directory: %s" % cwd
     if WORKSPACE_ROOT:
         try:
             memir.ensure_within_root(WORKSPACE_ROOT, real_cwd, block_git=True)

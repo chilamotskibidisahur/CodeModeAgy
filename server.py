@@ -60,7 +60,61 @@ def _parse_server_mode(argv):
     return mode if mode in VALID_SERVER_MODES else "split"
 
 
+def _parse_workspace_root(argv):
+    env_root = (
+        os.environ.get("CODEMODE_WORKSPACE_ROOT")
+        or os.environ.get("MEMIR_WORKSPACE_ROOT")
+        or ""
+    ).strip()
+    cli_root = ""
+    cli_specified = False
+    i = 1
+    while i < len(argv):
+        a = argv[i]
+        if a == "--workspace-root":
+            cli_specified = True
+            if i + 1 >= len(argv) or not argv[i + 1].strip() or argv[i + 1].startswith("--"):
+                raise SystemExit("--workspace-root requires a non-empty directory path.")
+            cli_root = argv[i + 1].strip()
+            i += 2
+            continue
+        if a.startswith("--workspace-root="):
+            cli_specified = True
+            cli_root = a.split("=", 1)[1].strip()
+            if not cli_root:
+                raise SystemExit("--workspace-root= requires a non-empty directory path.")
+        i += 1
+    chosen = cli_root if cli_specified else env_root
+    if not chosen:
+        return ""
+    resolved = os.path.realpath(os.path.abspath(chosen))
+    if not os.path.isdir(resolved):
+        raise SystemExit("--workspace-root directory does not exist: %s" % chosen)
+    return resolved
+
+
 SERVER_MODE = _parse_server_mode(sys.argv)
+WORKSPACE_ROOT = _parse_workspace_root(sys.argv)
+
+
+def _validate_workspace_cwd(raw_cwd):
+    """Validate cwd against WORKSPACE_ROOT, .git, and sensitive dirs BEFORE checking existence (no path oracle)."""
+    if not isinstance(raw_cwd, str) or not raw_cwd.strip():
+        return None, "Invalid directory: %s" % raw_cwd
+    if "\x00" in raw_cwd:
+        return None, "Blocked NUL byte in cwd."
+    abs_cwd = os.path.abspath(raw_cwd)
+    real_cwd = cm_helpers._resolve_real_path_safe(abs_cwd)
+    if WORKSPACE_ROOT:
+        if not cm_helpers._is_subpath(real_cwd, WORKSPACE_ROOT):
+            return None, "Blocked cwd outside --workspace-root (%s): %s" % (WORKSPACE_ROOT, raw_cwd)
+    if cm_helpers._has_git_component(abs_cwd) or cm_helpers._has_git_component(real_cwd):
+        return None, "Blocked cwd inside .git directory: %s" % raw_cwd
+    if cm_helpers._is_sensitive_path(abs_cwd) or cm_helpers._is_sensitive_path(real_cwd):
+        return None, "Blocked cwd inside sensitive credential directory: %s" % raw_cwd
+    if not os.path.isdir(real_cwd):
+        return None, "Directory does not exist: %s" % raw_cwd
+    return real_cwd, None
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
 sys.stdin.reconfigure(encoding="utf-8")
@@ -127,6 +181,9 @@ class Worker:
             self._stderr_tail.clear()
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
+        if WORKSPACE_ROOT:
+            env["CODEMODE_WORKSPACE_ROOT"] = WORKSPACE_ROOT
+            env["CODE_MODE_ALLOW_OUTSIDE_CWD"] = "0"
         popen_kw = {}
         if os.name != "nt":
             popen_kw["start_new_session"] = True
@@ -138,7 +195,7 @@ class Worker:
             text=True,
             encoding="utf-8",
             errors="replace",
-            cwd=self.last_cwd or os.getcwd(),
+            cwd=self.last_cwd or WORKSPACE_ROOT or os.getcwd(),
             env=env,
             **popen_kw,
         )
@@ -284,8 +341,9 @@ LAST_CWD_LOCK = threading.Lock()
 
 
 def _remember_workspace_cwd(path):
+    """RAM-only workspace reminder (never writes to disk; skipped when WORKSPACE_ROOT is locked)."""
     global LAST_WORKSPACE_CWD
-    if not path or not os.path.isdir(path):
+    if WORKSPACE_ROOT or not path or not os.path.isdir(path):
         return
     abs_p = os.path.abspath(path)
     if _is_non_project_dir(abs_p):
@@ -571,6 +629,7 @@ PY_RESET_TOOL = {
         "readOnlyHint": False,
         "destructiveHint": False,
         "idempotentHint": True,
+        "openWorldHint": False,
     },
     "inputSchema": {
         "type": "object",
@@ -613,10 +672,13 @@ def do_py_exec(args):
     if not isinstance(code, str) or not code.strip():
         return text_result("Missing required parameter 'code'.", True)
     cwd = args.get("cwd") or None
-    if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
-        return text_result("Directory does not exist: %s" % cwd, True)
-    if cwd:
+    if cwd is not None:
+        cwd, cwd_err = _validate_workspace_cwd(cwd)
+        if cwd_err:
+            return text_result(cwd_err, True)
         _remember_workspace_cwd(cwd)
+    elif WORKSPACE_ROOT:
+        cwd = WORKSPACE_ROOT
     session, err = _normalize_session(args.get("session"))
     if err:
         return text_result(err, True)
@@ -686,8 +748,8 @@ def do_cm_read(args):
     if op not in ("search", "outline", "slices", "diff", "map"):
         return text_result("Invalid 'op' %r (expected: search | outline | slices | diff | map)." % (op,), True)
     cwd = args.get("cwd") or None
-    if cwd is not None and (not isinstance(cwd, str) or not os.path.isdir(cwd)):
-        return text_result("Directory does not exist: %s" % cwd, True)
+    if cwd is not None and not isinstance(cwd, str):
+        return text_result("Invalid cwd: %r" % (cwd,), True)
     try:
         max_chars = int(args.get("max_chars") or DEFAULT_MAX_CHARS)
     except (TypeError, ValueError):
@@ -706,10 +768,17 @@ def do_cm_read(args):
 
     inferred_note = None
     if cwd:
-        work_dir = os.path.abspath(cwd)
+        work_dir, cwd_err = _validate_workspace_cwd(cwd)
+        if cwd_err or not work_dir:
+            return text_result(cwd_err or ("Directory does not exist: %s" % cwd), True)
         _remember_workspace_cwd(work_dir)
+    elif WORKSPACE_ROOT:
+        work_dir = WORKSPACE_ROOT
     else:
         work_dir, inferred_note = _infer_cm_read_cwd(paths, raw_ranges)
+        work_dir, cwd_err = _validate_workspace_cwd(work_dir)
+        if cwd_err or not work_dir:
+            return text_result(cwd_err or "Invalid workspace directory.", True)
 
     def _finish(out_text):
         txt = out_text
@@ -735,8 +804,17 @@ def do_cm_read(args):
                     return text_result("Blocked unsafe search path: %s" % ps, True)
                 is_glob_pat = any(ch in ps for ch in ("*", "?", "[", "{", "|"))
                 if is_glob_pat:
-                    if ".git" in ps.replace("\\", "/").lower().split("/"):
+                    norm_parts = [
+                        (seg.rstrip(". ") if os.name == "nt" else seg)
+                        for seg in ps.replace("\\", "/").lower().split("/")
+                    ]
+                    if ".git" in norm_parts:
                         return text_result("Blocked search inside .git directory: %s" % ps, True)
+                    if not cm_helpers._secrets_allowed() and any(seg in cm_helpers._SENSITIVE_DIRS for seg in norm_parts):
+                        return text_result(
+                            "Blocked search inside sensitive credential directory (set CODEMODE_ALLOW_SECRETS=1 to override): %s" % ps,
+                            True,
+                        )
                     glob_parts.append(ps)
                     continue
                 cand = ps if os.path.isabs(ps) else os.path.join(work_dir, ps)
@@ -745,6 +823,7 @@ def do_cm_read(args):
                     or ".." in ps.replace("\\", "/").split("/")
                     or os.path.lexists(cand)
                     or cm_helpers._has_git_component(cand)
+                    or cm_helpers._is_sensitive_path(cand)
                 )
                 if looks_fs:
                     safe_cand, path_err = cm_helpers._validate_safe_read_path(ps, work_dir, enforce_root=True)
@@ -762,10 +841,37 @@ def do_cm_read(args):
             multi_roots = dir_roots if len(dir_roots) > 1 else None
             queries = []
 
+            def _check_glob_safe(g_str):
+                norm_parts = [
+                    (seg.rstrip(". ") if os.name == "nt" else seg)
+                    for seg in str(g_str).replace("\\", "/").lower().split("/")
+                ]
+                if ".git" in norm_parts:
+                    return "Blocked search inside .git directory: %s" % g_str
+                if not cm_helpers._secrets_allowed() and any(seg in cm_helpers._SENSITIVE_DIRS for seg in norm_parts):
+                    return (
+                        "Blocked search inside sensitive credential directory (set CODEMODE_ALLOW_SECRETS=1 to override): %s"
+                        % g_str
+                    )
+                return None
+
             def _add_validated_query(q_obj):
                 if not q_obj or not isinstance(q_obj, dict):
                     return None
-                # Validate any user-supplied path/root/paths inside JSON queries against workspace boundary & .git
+                # Reject or validate any user-supplied cwd/root/path/paths/glob inside JSON queries
+                if "cwd" in q_obj:
+                    qv_cwd = q_obj.pop("cwd")
+                    if qv_cwd is not None and str(qv_cwd).strip():
+                        safe_q, q_err = cm_helpers._validate_safe_read_path(str(qv_cwd).strip(), work_dir, enforce_root=True)
+                        if q_err or not safe_q:
+                            return q_err or ("Blocked search cwd: %s" % qv_cwd)
+                        q_obj.setdefault("root", safe_q)
+                q_glob = q_obj.get("glob")
+                if q_glob is not None and str(q_glob).strip():
+                    for gp in str(q_glob).split("|"):
+                        g_err = _check_glob_safe(gp.strip())
+                        if g_err:
+                            return g_err
                 for key in ("root", "path"):
                     qv = q_obj.get(key)
                     if qv is not None and str(qv).strip():
@@ -879,11 +985,21 @@ def do_cm_read(args):
             pat = str(args.get("pattern") or "").strip()
             stat_only = bool(args.get("stat_only", False))
             cap = min(max_chars, DEFAULT_MAX_CHARS)
+            safe_map_paths = []
+            for p_item in paths:
+                ps = str(p_item).strip()
+                if not ps:
+                    continue
+                safe_p, p_err = cm_helpers._validate_safe_read_path(ps, work_dir, enforce_root=True)
+                if p_err or not safe_p:
+                    return text_result(p_err or ("Blocked map path: %s" % ps), True)
+                safe_map_paths.append(os.path.relpath(safe_p, work_dir).replace("\\", "/"))
+            map_paths = safe_map_paths or None
             low_pat = pat.lower()
             if low_pat == "stale":
-                out = cm_helpers.check_stale_symbols(root=work_dir, paths=[str(p) for p in paths] or None, max_chars=cap)
+                out = cm_helpers.check_stale_symbols(root=work_dir, paths=map_paths, max_chars=cap)
             elif low_pat == "lint":
-                out = cm_helpers.lint_symbol_names(root=work_dir, paths=[str(p) for p in paths] or None, max_chars=cap)
+                out = cm_helpers.lint_symbol_names(root=work_dir, paths=map_paths, max_chars=cap)
             elif low_pat == "memory":
                 out = cm_helpers.read_memir_memory(root=work_dir)
             elif low_pat == "delta":
@@ -895,7 +1011,7 @@ def do_cm_read(args):
             else:
                 out = cm_helpers.repo_map(
                     root=work_dir,
-                    paths=[str(p) for p in paths] or None,
+                    paths=map_paths,
                     query=pat or None,
                     files_only=stat_only,
                     max_chars=cap,
@@ -906,9 +1022,21 @@ def do_cm_read(args):
             rev = args.get("rev") if "rev" in args else "HEAD"
             staged = bool(args.get("staged", False))
             stat_only = bool(args.get("stat_only", False))
+            safe_diff_paths = []
+            for p_item in paths:
+                ps = str(p_item).strip()
+                if not ps:
+                    continue
+                if ps.startswith(":"):
+                    return text_result("Blocked git pathspec magic in diff paths: %s" % ps, True)
+                safe_p, p_err = cm_helpers._validate_safe_read_path(ps, work_dir, enforce_root=True)
+                if p_err or not safe_p:
+                    return text_result(p_err or ("Blocked diff path: %s" % ps), True)
+                safe_diff_paths.append(os.path.relpath(safe_p, work_dir).replace("\\", "/"))
+            diff_paths = safe_diff_paths if safe_diff_paths else ["."]
             out = cm_helpers.git_diff_summary(
                 rev=rev,
-                paths=[str(p) for p in paths] or None,
+                paths=diff_paths,
                 max_bytes=min(max_chars, DEFAULT_MAX_CHARS),
                 staged=staged,
                 stat_only=stat_only,

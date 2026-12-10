@@ -842,6 +842,100 @@ end
         sl_build = memir.slice_target(str(self.repo), "build:compile_step")
         self.assertIn("return 42", sl_build)
 
+    def test_11_privacy_secret_file_guards(self):
+        self._seed_polyglot_repo()
+        _write(self.repo, ".env", "API_SECRET=super_secret_env_1\n")
+        _write(self.repo, ".env.local", "LOCAL_SECRET=super_secret_env_2\n")
+        _write(self.repo, ".env.example", "API_SECRET=example_placeholder\n")
+        _write(self.repo, "certs/prod.pem", "-----BEGIN PRIVATE KEY-----\nSECRET\n")
+        _write(self.repo, "service-account-prod.json", '{"private_key": "abc"}\n')
+        _write(self.repo, "client_secret-prod.json", '{"secret": "xyz"}\n')
+        _write(self.repo, ".ssh/id_rsa", "PRIVATE_SSH_KEY\n")
+        _write(self.repo, ".aws/config", "[default]\nregion = us-east-1\n")
+
+        # Symlink / Windows NTFS junction to .aws directory must still block child files (`aws_link/config`)
+        aws_link = self.repo / "aws_link"
+        aws_linked = False
+        try:
+            os.symlink(str(self.repo / ".aws"), str(aws_link), target_is_directory=True)
+            aws_linked = True
+        except OSError:
+            if os.name == "nt":
+                jr = subprocess.run(["cmd", "/c", "mklink", "/J", str(aws_link), str(self.repo / ".aws")], capture_output=True, text=True)
+                aws_linked = jr.returncode == 0
+        if aws_linked:
+            try:
+                import cm_helpers
+                self.assertTrue(cm_helpers._should_skip_sensitive(str(aws_link / "config")))
+                self.assertIsNone(memir.extract_file(str(self.repo), "aws_link/config"))
+                with self.assertRaises(ValueError):
+                    memir.ensure_within_root(str(self.repo), "aws_link/config")
+            finally:
+                if os.name == "nt" and not os.path.islink(aws_link):
+                    subprocess.run(["cmd", "/c", "rmdir", str(aws_link)], capture_output=True)
+                else:
+                    aws_link.unlink(missing_ok=True)
+
+        # discover_files & extract_file must skip secret files
+        rels, _ = memir.discover_files(str(self.repo))
+        for secret_rel in (".env", ".env.local", "certs/prod.pem", "service-account-prod.json", "client_secret-prod.json", ".ssh/id_rsa"):
+            self.assertNotIn(secret_rel, rels)
+            self.assertIsNone(memir.extract_file(str(self.repo), secret_rel))
+
+        # ensure_within_root & slice_target block secrets while allowing .env.example
+        for secret_rel in (".env", ".env.local", "certs/prod.pem", "service-account-prod.json", ".ssh/id_rsa"):
+            with self.assertRaises(ValueError):
+                memir.ensure_within_root(str(self.repo), secret_rel)
+            sl = memir.slice_target(str(self.repo), f"{secret_rel}:1-5")
+            self.assertIn("Blocked", sl)
+            self.assertNotIn("super_secret", sl)
+            self.assertNotIn("PRIVATE", sl)
+
+        sl_ok = memir.slice_target(str(self.repo), ".env.example:1-5")
+        self.assertIn("example_placeholder", sl_ok)
+
+        # Opt-in CODEMODE_ALLOW_SECRETS=1 override works cleanly
+        old_env = os.environ.get("CODEMODE_ALLOW_SECRETS")
+        try:
+            os.environ["CODEMODE_ALLOW_SECRETS"] = "1"
+            sl_override = memir.slice_target(str(self.repo), ".env:1-5")
+            self.assertIn("super_secret_env_1", sl_override)
+        finally:
+            if old_env is None:
+                os.environ.pop("CODEMODE_ALLOW_SECRETS", None)
+            else:
+                os.environ["CODEMODE_ALLOW_SECRETS"] = old_env
+
+        # Standalone memir/server.py blocks .ssh cwd and .env slice
+        proc = subprocess.Popen(
+            [sys.executable, "-u", str(ROOT / "memir" / "server.py"), "--workspace-root", str(self.repo)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        try:
+            def rpc(rid, method, params=None):
+                proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}) + "\n")
+                proc.stdin.flush()
+                return json.loads(proc.stdout.readline())
+
+            rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}})
+            r_ssh = rpc(2, "tools/call", {"name": "ir_read", "arguments": {"op": "map", "cwd": str(self.repo / ".ssh")}})
+            self.assertTrue(r_ssh["result"]["isError"])
+            self.assertIn("sensitive", r_ssh["result"]["content"][0]["text"].lower())
+
+            r_env = rpc(3, "tools/call", {"name": "ir_read", "arguments": {"op": "slice", "cwd": str(self.repo), "target": ".env:1-5"}})
+            self.assertIn("Blocked", r_env["result"]["content"][0]["text"])
+            self.assertNotIn("super_secret_env_1", r_env["result"]["content"][0]["text"])
+        finally:
+            proc.stdin.close()
+            proc.stdout.close()
+            proc.stderr.close()
+            proc.wait(timeout=10)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

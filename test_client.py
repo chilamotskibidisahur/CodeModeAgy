@@ -1366,6 +1366,190 @@ def main():
         assert r_md_glob["result"]["isError"] is False and "# [30 files]" in md_glob_txt and "notes.md" not in md_glob_txt, md_glob_txt
         print("v1.1.2 .git slices guard + grep(paths=) + slices paths fallback + relative files:/count: + file:fn: OK")
 
+        # 40: Privacy secret-file guards + --workspace-root lock + complete MCP tool annotations
+        priv_dir = os.path.join(tmpdir, "priv_repo")
+        os.makedirs(os.path.join(priv_dir, "src"), exist_ok=True)
+        os.makedirs(os.path.join(priv_dir, ".ssh"), exist_ok=True)
+        with open(os.path.join(priv_dir, ".env"), "w", encoding="utf-8") as fh:
+            fh.write("SUPER_SECRET_TOKEN=tok_live_999999\n")
+        with open(os.path.join(priv_dir, ".env.production"), "w", encoding="utf-8") as fh:
+            fh.write("PROD_SECRET_KEY=prod_secret_888\n")
+        with open(os.path.join(priv_dir, ".env.example"), "w", encoding="utf-8") as fh:
+            fh.write("PUBLIC_TEMPLATE_KEY=replace_me\n")
+        with open(os.path.join(priv_dir, "server.key"), "w", encoding="utf-8") as fh:
+            fh.write("PRIVATE_KEY_MATERIAL_777\n")
+        with open(os.path.join(priv_dir, "credentials.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"client_secret": "gcp_secret_666"}\n')
+        with open(os.path.join(priv_dir, ".ssh", "id_ed25519"), "w", encoding="utf-8") as fh:
+            fh.write("SSH_PRIVATE_KEY_555\n")
+        with open(os.path.join(priv_dir, "src", "app.py"), "w", encoding="utf-8") as fh:
+            fh.write("def load_cfg():\n    return 'PUBLIC_TEMPLATE_KEY'\n")
+
+        # Verify all 3 tools declare complete MCP annotations (incl. openWorldHint on py_reset)
+        r_tools_ann = rpc(97, "tools/list")
+        ann_map = {t["name"]: t.get("annotations", {}) for t in r_tools_ann["result"]["tools"]}
+        assert ann_map["cm_read"].get("readOnlyHint") is True and ann_map["cm_read"].get("openWorldHint") is False, ann_map
+        assert ann_map["py_reset"].get("openWorldHint") is False and ann_map["py_reset"].get("idempotentHint") is True, ann_map
+        assert ann_map["py_exec"].get("destructiveHint") is True and ann_map["py_exec"].get("openWorldHint") is True, ann_map
+
+        # cm_read(slices/outline/search/map) must block .env, .env.production, server.key, credentials.json, .ssh/
+        # while STILL allowing .env.example and src/app.py
+        r_priv_sl = rpc(98, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "cwd": priv_dir, "ranges": [".env:1-5", ".env.production:1-5", "server.key:1-5", "credentials.json:1-5", ".env.example:1-5"]}})
+        priv_sl_txt = r_priv_sl["result"]["content"][0]["text"]
+        assert "tok_live_999999" not in priv_sl_txt and "prod_secret_888" not in priv_sl_txt, priv_sl_txt
+        assert "PRIVATE_KEY_MATERIAL_777" not in priv_sl_txt and "gcp_secret_666" not in priv_sl_txt, priv_sl_txt
+        assert "Blocked read of sensitive secret file" in priv_sl_txt and "PUBLIC_TEMPLATE_KEY=replace_me" in priv_sl_txt, priv_sl_txt
+
+        r_priv_sr = rpc(99, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": priv_dir, "patterns": ["text:tok_live_999999", "text:prod_secret_888", "text:PRIVATE_KEY_MATERIAL_777", "text:PUBLIC_TEMPLATE_KEY", "glob:*"]}})
+        priv_sr_txt = r_priv_sr["result"]["content"][0]["text"]
+        assert "=== [1] text:tok_live_999999 ===\n(no matches)" in priv_sr_txt, priv_sr_txt
+        assert "=== [2] text:prod_secret_888 ===\n(no matches)" in priv_sr_txt, priv_sr_txt
+        assert "=== [3] text:PRIVATE_KEY_MATERIAL_777 ===\n(no matches)" in priv_sr_txt, priv_sr_txt
+        assert "server.key" not in priv_sr_txt and "credentials.json" not in priv_sr_txt and "id_ed25519" not in priv_sr_txt, priv_sr_txt
+        assert ".env.example" in priv_sr_txt and "src/app.py" in priv_sr_txt and "# [2 files]" in priv_sr_txt, priv_sr_txt
+
+        r_priv_ssh = rpc(100, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": priv_dir, "paths": [".ssh/*"], "pattern": "text:SSH"}})
+        assert r_priv_ssh["result"]["isError"] is True and "sensitive" in r_priv_ssh["result"]["content"][0]["text"].lower(), r_priv_ssh
+
+        r_priv_cwd = rpc(101, "tools/call", {"name": "cm_read", "arguments": {"op": "map", "cwd": os.path.join(priv_dir, ".ssh")}})
+        assert r_priv_cwd["result"]["isError"] is True and "sensitive" in r_priv_cwd["result"]["content"][0]["text"].lower(), r_priv_cwd
+
+        # Git diff redacts tracked secret files & git:show HEAD:.env is blocked
+        subprocess.run(["git", "init"], cwd=priv_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.email", "t@example.com"], cwd=priv_dir, check=True, capture_output=True)
+        subprocess.run(["git", "config", "user.name", "T"], cwd=priv_dir, check=True, capture_output=True)
+        subprocess.run(["git", "add", "."], cwd=priv_dir, check=True, capture_output=True)
+        subprocess.run(["git", "commit", "-m", "init"], cwd=priv_dir, check=True, capture_output=True)
+        with open(os.path.join(priv_dir, ".env"), "a", encoding="utf-8") as fh:
+            fh.write("LEAKED_DIFF_SECRET=diff_secret_1234\n")
+        with open(os.path.join(priv_dir, "src", "app.py"), "a", encoding="utf-8") as fh:
+            fh.write("def helper_ok():\n    return 1\n")
+
+        r_priv_diff = rpc(102, "tools/call", {"name": "cm_read", "arguments": {"op": "diff", "cwd": priv_dir}})
+        priv_diff_txt = r_priv_diff["result"]["content"][0]["text"]
+        assert "diff_secret_1234" not in priv_diff_txt and "redacted 1 sensitive secret file" in priv_diff_txt and "helper_ok" in priv_diff_txt, priv_diff_txt
+
+        r_priv_git = rpc(103, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": priv_dir, "pattern": "git:show HEAD:.env"}})
+        priv_git_txt = r_priv_git["result"]["content"][0]["text"]
+        assert "tok_live_999999" not in priv_git_txt and "Blocked git access to sensitive secret file" in priv_git_txt, priv_git_txt
+
+        # Audit Pass-1 regressions: git:log -p, git:diff, git:grep, git:diff -- :(literal).env,
+        # git:show <blob_sha>, JSON glob/cwd bypass, read_json/tree secret filter, client_secret-prod.json
+        with open(os.path.join(priv_dir, "client_secret-prod.json"), "w", encoding="utf-8") as fh:
+            fh.write('{"k": "secret_hyphen_333"}\n')
+        r_git_leaks = rpc(105, "tools/call", {"name": "cm_read", "arguments": {
+            "op": "search",
+            "cwd": priv_dir,
+            "patterns": [
+                "git:diff",
+                "git:log -p -n 1",
+                "git:show HEAD",
+                "git:diff -- :(literal).env",
+            ],
+        }})
+        git_leak_txt = r_git_leaks["result"]["content"][0]["text"]
+        assert "tok_live_999999" not in git_leak_txt and "diff_secret_1234" not in git_leak_txt, git_leak_txt
+        assert "cannot spawn" not in git_leak_txt and "helper_ok" in git_leak_txt, git_leak_txt
+        assert "redacted sensitive secret file diff" in git_leak_txt and "Blocked git access to sensitive secret file" in git_leak_txt, git_leak_txt
+
+        env_blob_sha = subprocess.check_output(["git", "rev-parse", "HEAD:.env"], cwd=priv_dir, text=True).strip()
+        r_git_blob = rpc(106, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": priv_dir, "patterns": [
+            "git:show " + env_blob_sha,
+            "git:cat-file -p " + env_blob_sha,
+            "git:diff --no-prefix",
+            "git:diff --ext-diff",
+        ]}})
+        git_blob_txt = r_git_blob["result"]["content"][0]["text"]
+        assert "tok_live_999999" not in git_blob_txt and "diff_secret_1234" not in git_blob_txt, git_blob_txt
+        assert "raw blob object" in git_blob_txt and "cat-file blob dump" in git_blob_txt, git_blob_txt
+        assert "Disallowed git diff prefix flag" in git_blob_txt and "Disallowed git option" in git_blob_txt, git_blob_txt
+
+        # Pass-2 unit checks on _redact_git_diff_blocks (diff --cc + prefixless + multi-commit) & _filter_git_grep_output (no -n, -C, HEAD:id_rsa)
+        r_git_unit = rpc(110, "tools/call", {"name": "py_exec", "arguments": {
+            "cwd": priv_dir,
+            "code": (
+                "import cm_helpers\n"
+                "cc_sample = 'diff --cc .env\\nindex 1,2..3\\n--- a/.env\\n+++ b/.env\\n++SECRET_CC=1\\ncommit abcdef12\\nAuthor: T\\ndiff --git .env .env\\n--- .env\\n+++ .env\\n+SECRET_NOPFX=2\\ndiff --git a/src/app.py b/src/app.py\\n+OK_LINE=3'\n"
+                "red = cm_helpers._redact_git_diff_blocks(cc_sample, '.')\n"
+                "assert 'SECRET_CC' not in red and 'SECRET_NOPFX' not in red and 'commit abcdef12' in red and 'OK_LINE=3' in red, red\n"
+                "g_sample = '.env:SECRET=1\\n.env-2-CTX=2\\nHEAD:id_rsa:1:SSH_PRIV=3\\nsrc/app.py:2:OK_GREP=4'\n"
+                "gf = cm_helpers._filter_git_grep_output(g_sample, '.')\n"
+                "assert 'SECRET=1' not in gf and 'CTX=2' not in gf and 'SSH_PRIV=3' not in gf and 'OK_GREP=4' in gf, gf\n"
+                "print('GIT_REDACT_UNIT_OK')"
+            ),
+        }})
+        assert r_git_unit["result"]["isError"] is False and "GIT_REDACT_UNIT_OK" in r_git_unit["result"]["content"][0]["text"], r_git_unit
+
+        r_json_glob = rpc(107, "tools/call", {"name": "cm_read", "arguments": {"op": "search", "cwd": priv_dir, "pattern": '{"type":"text","pattern":"SSH","glob":".ssh/*"}'}})
+        assert r_json_glob["result"]["isError"] is True and "sensitive" in r_json_glob["result"]["content"][0]["text"].lower(), r_json_glob
+
+        r_map_esc = rpc(108, "tools/call", {"name": "cm_read", "arguments": {"op": "map", "cwd": priv_dir, "paths": [".."]}})
+        assert r_map_esc["result"]["isError"] is True and "outside workspace root" in r_map_esc["result"]["content"][0]["text"], r_map_esc
+
+        r_diff_magic = rpc(109, "tools/call", {"name": "cm_read", "arguments": {"op": "diff", "cwd": priv_dir, "paths": [":/"]}})
+        assert r_diff_magic["result"]["isError"] is True and "pathspec magic" in r_diff_magic["result"]["content"][0]["text"], r_diff_magic
+
+        # apply_edits, read_json, tree & client_secret-prod.json guards
+        r_priv_edit = rpc(104, "tools/call", {"name": "py_exec", "arguments": {
+            "cwd": priv_dir,
+            "code": (
+                "res = apply_edits([{'path': '.env', 'old': 'tok_live_999999', 'new': 'x'}])\n"
+                "assert not res.ok and 'sensitive secret file' in str(res), str(res)\n"
+                "for fn in ('credentials.json', 'client_secret-prod.json'):\n"
+                "    try:\n"
+                "        read_json(fn)\n"
+                "        raise AssertionError('read_json should have blocked ' + fn)\n"
+                "    except ValueError as exc:\n"
+                "        assert 'sensitive secret file' in str(exc), str(exc)\n"
+                "tr = tree('.')\n"
+                "assert '.env.example' in tr and 'server.key' not in tr and 'credentials.json' not in tr and 'client_secret-prod.json' not in tr, tr\n"
+                "print('APPLY_EDITS_READ_JSON_TREE_SECRET_GUARD_OK')"
+            ),
+        }})
+        assert r_priv_edit["result"]["isError"] is False and "APPLY_EDITS_READ_JSON_TREE_SECRET_GUARD_OK" in r_priv_edit["result"]["content"][0]["text"], r_priv_edit
+
+        # Standalone server.py --workspace-root pinned to subdirectory (priv_dir/src):
+        # blocks outside cwd (no existence oracle!), scopes cm_read(op="diff") to src/, blocks sibling diff leak
+        ws_sub = os.path.join(priv_dir, "src")
+        ws_proc = subprocess.Popen(
+            [sys.executable, "-u", SERVER, "--workspace-root", ws_sub],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        try:
+            def ws_rpc(rid, method, params=None):
+                ws_proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}) + "\n")
+                ws_proc.stdin.flush()
+                return json.loads(ws_proc.stdout.readline())
+
+            ws_rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "ws-test", "version": "1.0"}})
+            r_ws_ok = ws_rpc(2, "tools/call", {"name": "cm_read", "arguments": {"op": "slices", "ranges": ["app.py:1-3"]}})
+            assert r_ws_ok["result"]["isError"] is False and "load_cfg" in r_ws_ok["result"]["content"][0]["text"], r_ws_ok
+            # Subdirectory diff must only see src/app.py, NEVER sibling .env outside ws_sub
+            r_ws_diff = ws_rpc(7, "tools/call", {"name": "cm_read", "arguments": {"op": "diff"}})
+            ws_diff_txt = r_ws_diff["result"]["content"][0]["text"]
+            assert r_ws_diff["result"]["isError"] is False and "helper_ok" in ws_diff_txt and ".env" not in ws_diff_txt, ws_diff_txt
+            # Nonexistent path outside --workspace-root must NOT reveal existence oracle
+            r_ws_oracle = ws_rpc(8, "tools/call", {"name": "cm_read", "arguments": {"op": "map", "cwd": os.path.join(mega_dir, "does_not_exist_xyz")}})
+            assert r_ws_oracle["result"]["isError"] is True and "--workspace-root" in r_ws_oracle["result"]["content"][0]["text"], r_ws_oracle
+            r_ws_esc_r = ws_rpc(3, "tools/call", {"name": "cm_read", "arguments": {"op": "map", "cwd": mega_dir}})
+            assert r_ws_esc_r["result"]["isError"] is True and "--workspace-root" in r_ws_esc_r["result"]["content"][0]["text"], r_ws_esc_r
+            r_ws_esc_w = ws_rpc(4, "tools/call", {"name": "py_exec", "arguments": {"cwd": mega_dir, "code": "print(1)"}})
+            assert r_ws_esc_w["result"]["isError"] is True and "--workspace-root" in r_ws_esc_w["result"]["content"][0]["text"], r_ws_esc_w
+            r_ws_ae = ws_rpc(5, "tools/call", {"name": "py_exec", "arguments": {"code": "res = apply_edits([{'path': %r, 'create': 'x'}], allow_outside_cwd=True); assert not res.ok and 'CODEMODE_WORKSPACE_ROOT' in str(res), str(res); print('WS_WRITE_LOCK_OK')" % os.path.join(mega_dir, "nope.txt")}})
+            assert r_ws_ae["result"]["isError"] is False and "WS_WRITE_LOCK_OK" in r_ws_ae["result"]["content"][0]["text"], r_ws_ae
+            ws_rpc(6, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        finally:
+            ws_proc.stdin.close()
+            ws_proc.stdout.close()
+            ws_proc.stderr.close()
+            ws_proc.wait(timeout=10)
+        print("privacy secret-file guards + --workspace-root lock + MCP annotations: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
         rpc(91, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 

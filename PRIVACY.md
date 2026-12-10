@@ -1,0 +1,101 @@
+# Privacy Policy — CodeModeAgy
+
+**Effective Date:** December 10, 2026  
+**Project:** CodeModeAgy & MemIR (`memir-dev/CodeModeAgy`)  
+**License:** MIT License  
+**Repository:** https://github.com/memir-dev/CodeModeAgy
+
+---
+
+## Summary (Plain English)
+
+**CodeModeAgy is a 100% local, zero-dependency Model Context Protocol (MCP) stdio server.**
+
+- **We collect zero personal data.** CodeModeAgy has no cloud backend, no remote servers, no user accounts, no cookies, no analytics, no telemetry, and no crash reporting.
+- **No data is shared with `memir-dev` or any third party.** All indexing, searching, and execution happen exclusively on your local machine.
+- **Secret files are blocked by default.** `.env`, private keys (`*.pem`, `*.key`, `id_rsa`, `id_ed25519`), credential JSONs, and `.ssh`/`.aws`/`.gnupg`/`.kube`/`.git` paths are blocked from read/search/diff/map output unless you explicitly set `CODEMODE_ALLOW_SECRETS=1`.
+- **Hard lockdown controls built in.** Run with `--readonly` to physically disable Python execution (`py_exec`) and writes (`ir_write`), and `--workspace-root <dir>` to pin all operations to a single project directory.
+
+---
+
+## 1. Data Collection Practices
+
+CodeModeAgy **does not collect, log, store, or transmit** any personal information, usage telemetry, IP addresses, device identifiers, source code, or prompts to `memir-dev` or any external server.
+
+- **Implicit collection:** None. CodeModeAgy makes **zero** outbound HTTP/network requests during installation verification or runtime operation.
+- **Explicit collection:** None. Tool arguments (such as `cwd`, search queries, or file slices) are supplied locally by your MCP client over local `stdin`/`stdout` JSON-RPC 2.0 solely to fulfill the requested tool call on your machine.
+
+---
+
+## 2. Local Data Accessed & Tool Annotation Alignment
+
+CodeModeAgy operates strictly on local workspace files authorized by your MCP host configuration. Every tool's actual behavior aligns with its declared MCP tool annotations:
+
+| MCP Tool | Server | MCP Annotations | Local Data Accessed & Behavior |
+|---|---|---|---|
+| `cm_read` | `server.py` | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` | **Strictly read-only (0 `exec`, 0 disk writes).** Reads workspace source files, `.gitignore`, and read-only `git` metadata within `cwd` / `--workspace-root` to return ASCII RepoMaps, search results, outlines, line slices, or diffs capped at `<= 8,800 B` UTF-8. |
+| `py_exec` | `server.py` *(disabled in `--readonly`)* | `readOnlyHint: false`, `destructiveHint: true`, `openWorldHint: true` | Executes agent-provided Python code in a local persistent worker subprocess at your host OS user privilege (same trust boundary as a local shell). Can read/write files or run project test commands (`.venv`) when approved by your MCP host. |
+| `py_reset` | `server.py` *(disabled in `--readonly`)* | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` | Clears in-memory variables and restarts local worker subprocess(es); does not read or modify workspace files. |
+| `ir_read` | `memir/server.py` | `readOnlyHint: true`, `destructiveHint: false`, `idempotentHint: true`, `openWorldHint: false` | **Strictly read-only (0 `exec`, 0 disk writes).** Static multi-language AST/lexical extraction, call-graph queries, symbol slicing, and read-only loading of local `.memir/` files. |
+| `ir_write` | `memir/server.py` *(disabled in `--readonly`)* | `readOnlyHint: false`, `destructiveHint: false`, `idempotentHint: false`, `openWorldHint: false` | Atomically updates local `.memir/cache.json`, `.memir/memory.ir`, `.memir/snapshot.json`, or runs marker-guarded scaffold translators (`dry_run=true` default) strictly inside `--workspace-root` / `cwd`. |
+
+---
+
+## 3. Default Secret & Sensitive-File Protections
+
+To reduce accidental leakage of local credentials into an AI context window, `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `read_json`, `tree`, `git_diff_summary`, and `git()` block or redact access by default to:
+
+- **Dotenv files:** `.env` and `.env.*` (while preserving non-secret templates such as `.env.example`, `.env.sample`, `.env.template`, `.env.dist`, `.env.defaults`, `.env.schema`, `.env.spec`, `.env.md`, `.env.txt`).
+- **Private keys & keystores:** `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.keystore`, `*.kdbx`, `*.ovpn`, `*.ppk`, `id_rsa`, `id_ed25519`, `id_ecdsa`, `id_dsa`, `master.key`.
+- **Credential & token files:** `.npmrc`, `.pypirc`, `.netrc`, `_netrc`, `.htpasswd`, `.pgpass`, `.my.cnf`, `.git-credentials`, `.dockerconfigjson`, `credentials.json`, `client_secret*.json`, `client-secret*.json`, `service-account*.json`, `service_account*.json`, `secrets.{json,yaml,yml,toml,ini}`, `credentials.yml.enc`.
+- **Credential & repository internal directories:** `.ssh/`, `.gnupg/`, `.aws/`, `.kube/`, and `.git/` (case-folded across macOS/Windows, resolving symlinks and Windows NTFS directory junctions including parent-directory links, and rejecting NUL bytes and Windows ADS paths). Read-only `git()` also strips git pathspec magic, blocks raw blob dumps (`git show <blob_sha>`), filters `git grep`, and redacts secret-file diff blocks in `git diff`/`show`/`log`.
+
+Developers who explicitly need to inspect local `.env` or secret files in a trusted environment may opt in locally via `CODEMODE_ALLOW_SECRETS=1`.
+
+> **Important honesty note for `py_exec`:** The helper guards above protect `cm_read`, `memir`, and `apply_edits`/`grep`/`find_files`. Because `py_exec` runs general Python at host user privilege, arbitrary Python code (e.g. `open(...)`) is not OS-sandboxed. For strict read-only privacy isolation with Claude Desktop, Claude Code, or any other host, start the server with **`--readonly --workspace-root /path/to/project`**.
+
+---
+
+## 4. Third-Party Sharing & MCP Host Boundary
+
+- **Zero third-party sharing by CodeModeAgy:** CodeModeAgy does not send data to `memir-dev`, analytics vendors, ad networks, or third-party APIs.
+- **Local stdio boundary with your AI host:** Tool responses are returned strictly over local standard I/O (`stdin`/`stdout`) to the MCP client you configured (for example, Anthropic Claude / Claude Desktop / Claude Code, Google Antigravity, Cursor, or Codex). Once returned to your AI client, your client may include those tool outputs in prompts sent to your chosen AI model provider, governed exclusively by your agreement and privacy policy with that provider.
+- **Zero-spill output cap:** Tool responses are bounded to `<= 8,800 B` UTF-8 by default to prevent accidental dumping of entire repositories or large files into model prompts.
+
+---
+
+## 5. Data Storage, Retention & Deletion
+
+CodeModeAgy practices **zero remote data retention** (no remote storage exists). All state remains strictly local on your machine:
+
+| Local Artifact | Location | Purpose | Retention & How to Delete |
+|---|---|---|---|
+| Parse cache & session RAM | Process memory only | Fast incremental RepoMap & persistent `py_exec` variables | Ephemeral — cleared on `py_reset(session="*")` or when the MCP server exits. |
+| Optional MemIR workspace cache/memory | `<project>/.memir/` (`cache.json`, `memory.ir`, `snapshot.json`) | Optional function summaries, `!RULE`/`!BUG` memory, LOD 2 snapshots | Created **only** if you explicitly invoke `ir_write` or MemIR write CLI commands. Delete anytime with `rm -rf .memir` (add `.memir/` to `.gitignore` if you do not want to commit it). |
+| Optional Antigravity `SessionStart` workspace hint | `~/.gemini/config/plugins/code-mode/.last_workspace` | Written **only** by the optional Antigravity `SessionStart` hook (`session_start.py`, never by `server.py` or `cm_read`) to store the last local directory path string | Local file only; never transmitted; ignored by `server.py` when `--workspace-root` is set. Delete anytime by removing `~/.gemini/config/plugins/code-mode/.last_workspace`. |
+
+---
+
+## 6. Authentication, Permissions & User Control
+
+- **No accounts or OAuth tokens:** CodeModeAgy requires no login, no API keys, and no OAuth credentials.
+- **Full user control & instant revocation:**
+  - Restrict the server to read-only static exploration at any time by adding `--readonly` (removes `py_exec` / `py_reset` / `ir_write` from `tools/list` and rejects calls to them).
+  - Restrict the server to a single directory by adding `--workspace-root /path/to/project` (or setting `CODEMODE_WORKSPACE_ROOT`).
+  - Disable or uninstall permanently at any time by removing the `code-mode` / `memir` entry from your MCP host configuration (e.g., `claude_desktop_config.json`, `.mcp.json`, or `mcp_config.json`).
+
+---
+
+## 7. Contact & Privacy Inquiries
+
+For privacy questions, data-handling feedback, or security concerns:
+
+- **GitHub Issues (public support & privacy inquiries):** https://github.com/memir-dev/CodeModeAgy/issues
+- **Private Security & Privacy Advisories:** https://github.com/memir-dev/CodeModeAgy/security/advisories/new
+- **Security Policy:** See [SECURITY.md](SECURITY.md)
+
+---
+
+## 8. Policy Updates
+
+Any updates to this Privacy Policy will be committed publicly in this repository (`PRIVACY.md`) with an updated effective date and full Git version history.

@@ -8,9 +8,10 @@
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
 [![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#3-mcp-tool--26-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#bảo-mật--biên-thực-thi)
+[![Privacy Policy](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%200%20telemetry-2ea44f)](PRIVACY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Benchmark](BENCHMARKS.md) · [Tool & MemIR](#3-mcp-tool--26-helper-nạp-sẵn) · [Swarm & CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [Bảo mật](#bảo-mật--biên-thực-thi) · [FAQ](#câu-hỏi-thường-gặp-faq)
+[English](README.md) · Tiếng Việt · [Cài đặt nhanh](#cài-đặt-nhanh) · [Benchmark](BENCHMARKS.md) · [Tool & MemIR](#3-mcp-tool--26-helper-nạp-sẵn) · [Swarm & CLI](#hỗ-trợ-swarm--terminal-sandbox-cli) · [Quyền riêng tư](PRIVACY.md) · [Bảo mật](SECURITY.md) · [FAQ](#câu-hỏi-thường-gặp-faq)
 
 </div>
 
@@ -67,13 +68,13 @@ git clone https://github.com/memir-dev/CodeModeAgy.git
   "mcpServers": {
     "code-mode": {
       "command": "python",
-      "args": ["-u", "/path/to/CodeModeAgy/server.py"]
+      "args": ["-u", "/path/to/CodeModeAgy/server.py", "--workspace-root", "/path/to/your/project"]
     }
   }
 }
 ```
 
-*(Thêm `"--readonly"` vào `args` để gỡ hẳn `py_exec` và chỉ mở `cm_read` tĩnh.)*
+*(Thêm `"--readonly"` vào `args` để gỡ hẳn `py_exec` và chỉ mở `cm_read` tĩnh; bỏ `"--workspace-root"` nếu bạn làm việc trên nhiều repo cùng lúc. Xem [PRIVACY.md](PRIVACY.md) và [SECURITY.md](SECURITY.md) cho cấu hình siết chặt với Claude Desktop / Claude Code.)*
 
 ### Google Antigravity (Đầy đủ Plugin + Hook `SessionStart` + Sandbox CLI)
 
@@ -204,10 +205,13 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 ## Bảo mật & Biên thực thi
 
-- **Minh bạch biên thực thi (`py_exec` vs `cm_read`):** `readOnlyHint: true` trên `cm_read` và `ir_read` là metadata giúp host xử lý chính sách/UX — **không phải sandbox cấp OS**. Tầng server cam kết 0 `exec()` và 0 ghi đĩa trong `cm_read`/`ir_read`, còn cờ `--readonly` gỡ hẳn `py_exec`/`ir_write` khỏi `tools/list` và từ chối mọi yêu cầu gọi. Ở chế độ mặc định `--split`, **`py_exec` chạy Python ngang quyền user hệ điều hành** (cùng mức tin cậy với shell); với repo không tin cậy hoặc môi trường tuân thủ chặt, hãy dùng `--readonly` hoặc chạy trong container/VM của OS.
-- **Khóa phạm vi workspace, chống symlink/junction & `.git`:** `apply_edits`, `read_slices`, `outline`, `cm_read` cùng toàn bộ đọc/ghi của `memir/` đều giải quyết symlink & Windows directory junction (gồm cả dangling junction qua `lexists()` + `realpath()`), so khớp `.git` không phân biệt hoa thường (chặn `.GIT` trên macOS và `.git.` đuôi chấm trên Windows), và chặn `../`, đường dẫn ngoài workspace, byte NUL, Windows ADS (`file:stream`). Bản `memir/server.py` độc lập hỗ trợ thêm `--workspace-root <dir>` (`MEMIR_WORKSPACE_ROOT`) và trần `256 KB` payload ghi.
-- **Bộ dịch chống injection & `git` chỉ đọc cứng hóa:** Bộ dịch mặc định `dry_run=True`, chặn chèn marker `@memir:begin/end`, từ chối ghi đè file thiếu marker, lọc nghiêm định danh SQL/Python/TS, escape JSON cho route JS (dùng `hasOwnProperty`) và lọc tên env/dự án trong YAML CI. `git()` chỉ cho phép lệnh đọc với `GIT_OPTIONAL_LOCKS=0` và `-c core.fsmonitor=false`.
-- **100% cục bộ & 0 dependency:** Không cài gói `pip`, không telemetry, không gọi mạng ngầm, không patch binary client.
+> **Tài liệu Quyền riêng tư & Bảo mật:** Xem đầy đủ **[Chính sách Quyền riêng tư (PRIVACY.md)](PRIVACY.md)** (0 thu thập dữ liệu, 0 telemetry, đối chiếu chính xác MCP tool annotations, lưu trữ/xóa cục bộ) và **[Chính sách Bảo mật (SECURITY.md)](SECURITY.md)** (cấu hình siết chặt cho Claude Desktop/Claude Code, báo cáo lỗ hổng).
+
+- **Chặn mặc định file bí mật & credential:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `git_diff_summary` và `git()` tự động chặn các file nhạy cảm theo mặc định — `.env` / `.env.*` *(vẫn giữ các file mẫu như `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, và thư mục `.ssh`/`.aws`/`.gnupg`/`.kube` (đã xử lý xuyên symlink & Windows junction). Chỉ bật `CODEMODE_ALLOW_SECRETS=1` nếu bạn chủ động muốn đọc cục bộ.
+- **Minh bạch biên thực thi (`py_exec` vs `cm_read`):** `readOnlyHint: true` trên `cm_read` và `ir_read` là metadata giúp host xử lý chính sách/UX — **không phải sandbox cấp OS**. Tầng server cam kết 0 `exec()` và 0 ghi đĩa trong `cm_read`/`ir_read`, còn cờ `--readonly` gỡ hẳn `py_exec`/`py_reset`/`ir_write` khỏi `tools/list` và từ chối mọi yêu cầu gọi. Ở chế độ mặc định `--split`, **`py_exec` chạy Python ngang quyền user hệ điều hành** (cùng mức tin cậy với shell); với repo không tin cậy hoặc môi trường tuân thủ chặt, hãy dùng `--readonly --workspace-root <dir>` hoặc chạy trong container/VM của OS.
+- **Khóa phạm vi workspace, chống symlink/junction & `.git`:** Cả `server.py` và `memir/server.py` đều hỗ trợ `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`) để ghim chặt mọi thao tác trong 1 dự án. `apply_edits`, `read_slices`, `outline`, `cm_read` cùng toàn bộ đọc/ghi của `memir/` đều giải quyết symlink & Windows directory junction (gồm cả dangling junction qua `lexists()` + `realpath()`), so khớp `.git` không phân biệt hoa thường (chặn `.GIT` trên macOS và `.git.` đuôi chấm trên Windows), và chặn `../`, đường dẫn ngoài workspace, byte NUL, Windows ADS (`file:stream`). Bản `memir/server.py` độc lập áp thêm trần `256 KB` payload ghi.
+- **Bộ dịch chống injection & `git` chỉ đọc cứng hóa:** Bộ dịch mặc định `dry_run=True`, chặn chèn marker `@memir:begin/end`, từ chối ghi đè file thiếu marker, lọc nghiêm định danh SQL/Python/TS, escape JSON cho route JS (dùng `hasOwnProperty`) và lọc tên env/dự án trong YAML CI. `git()` chỉ cho phép lệnh đọc, chặn đường dẫn file bí mật (như `HEAD:.env`), bật `GIT_OPTIONAL_LOCKS=0` và `-c core.fsmonitor=false`.
+- **100% cục bộ & 0 dependency:** Không cài gói `pip`, không telemetry, không server từ xa, không gọi mạng ngầm, không patch binary client. Kết quả tool chỉ đi qua stdio JSON-RPC cục bộ tới MCP client bạn cấu hình.
 
 <details>
 <summary><b>Biến môi trường hỗ trợ</b></summary>
@@ -215,8 +219,10 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 | Biến môi trường | Giá trị / Mặc định | Công dụng |
 |---|---|---|
 | `CODEMODE_MODE` | `split` (mặc định) \| `readonly` \| `minimal` | Chọn bộ tool: tách quyền 3 tool, chỉ đọc cứng (`cm_read`), hoặc tối giản 2 tool |
+| `CODEMODE_WORKSPACE_ROOT` | *(trống)* \| `<dir>` | Khóa cứng thư mục gốc cho `server.py` (`--workspace-root`); tắt suy đoán `cwd` toàn cục & chặn ghi ngoài gốc |
+| `CODEMODE_ALLOW_SECRETS` | `0` (mặc định) \| `1` | Ghi đè cho phép đọc/tìm/sửa file `.env` và khóa/credential bí mật (mặc định bị chặn) |
 | `CODEMODE_TOOL_LOADING` | `auto` (mặc định) \| `eager` \| `lazy` | Ghi đè chế độ nạp tool Antigravity khi chạy `install_antigravity.py --write` |
-| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (mặc định) \| `1` | Cho phép `apply_edits` ghi ra ngoài `cwd` (mặc định chặn) |
+| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (mặc định) \| `1` | Cho phép `apply_edits` ghi ra ngoài `cwd` (mặc định chặn; bị vô hiệu khi bật `CODEMODE_WORKSPACE_ROOT`) |
 | `MEMIR_WORKSPACE_ROOT` | *(trống)* \| `<dir>` | Khóa cứng thư mục gốc cho `memir/server.py` độc lập (`--workspace-root`) |
 | `PYTHONUTF8` | `1` (tự bật trong worker) | Đảm bảo xuất nhập UTF-8 sạch trên console/pipe Windows |
 

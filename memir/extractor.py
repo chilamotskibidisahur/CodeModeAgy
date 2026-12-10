@@ -32,7 +32,8 @@ from .syntax import (
 )
 
 SKIP_DIRS = {
-    ".git", ".hg", ".svn", ".memir", ".codemode", "__pycache__", ".pytest_cache",
+    ".git", ".hg", ".svn", ".ssh", ".gnupg", ".aws", ".kube",
+    ".memir", ".codemode", "__pycache__", ".pytest_cache",
     ".mypy_cache", ".ruff_cache", "node_modules", ".venv", "venv", "env",
     "dist", "build", "target", ".next", ".nuxt", ".turbo", ".cache", "coverage",
     "_audit_snapshot", "graphify-out",
@@ -116,7 +117,7 @@ def discover_files(root: str) -> Tuple[List[str], int]:
                 rel = os.path.relpath(full, root_abs).replace("\\", "/")
                 rel_candidates.append(rel)
 
-    from .cache import _has_git_component
+    from .cache import _has_git_component, is_sensitive_path
 
     root_real_norm = os.path.normcase(os.path.realpath(root_abs))
     dir_ok_cache: Dict[str, bool] = {}
@@ -128,6 +129,8 @@ def discover_files(root: str) -> Tuple[List[str], int]:
         if base in LOCKFILE_NAMES or base.endswith(".min.js") or base.endswith(".min.css") or base.endswith(".meta.json"):
             continue
         full = os.path.join(root_abs, rel)
+        if is_sensitive_path(full):
+            continue
         parent = os.path.dirname(full)
         p_ok = dir_ok_cache.get(parent)
         if p_ok is None:
@@ -137,6 +140,7 @@ def discover_files(root: str) -> Tuple[List[str], int]:
                 p_ok = (
                     os.path.commonpath([root_real_norm, p_real_norm]) == root_real_norm
                     and not _has_git_component(p_real)
+                    and not is_sensitive_path(p_real)
                 )
             except ValueError:
                 p_ok = False
@@ -147,7 +151,11 @@ def discover_files(root: str) -> Tuple[List[str], int]:
             try:
                 real_f = os.path.realpath(full)
                 real_f_norm = os.path.normcase(real_f)
-                if os.path.commonpath([root_real_norm, real_f_norm]) != root_real_norm or _has_git_component(real_f):
+                if (
+                    os.path.commonpath([root_real_norm, real_f_norm]) != root_real_norm
+                    or _has_git_component(real_f)
+                    or is_sensitive_path(real_f)
+                ):
                     continue
             except ValueError:
                 continue
@@ -776,8 +784,23 @@ def _extract_generic_lexical(rel_path: str, text: str, lang: str) -> IRFile:
 
 
 def extract_file(root_abs: str, rel_path: str) -> Optional[IRFile]:
-    """Extract a single file using thread-safe RAM (mtime_ns, size) cache."""
-    full = os.path.join(root_abs, rel_path)
+    """Extract a single file using thread-safe RAM (mtime_ns, size) cache (symlink/junction & secret safe)."""
+    from .cache import _has_git_component, _is_subpath, _resolve_real_with_ancestors, is_sensitive_path
+
+    root_real = os.path.realpath(os.path.abspath(root_abs))
+    full = os.path.abspath(os.path.join(root_abs, rel_path))
+    if is_sensitive_path(full) or _has_git_component(full):
+        return None
+    try:
+        real_full = _resolve_real_with_ancestors(full)
+    except OSError:
+        return None
+    if (
+        not _is_subpath(real_full, root_real)
+        or _has_git_component(real_full)
+        or is_sensitive_path(real_full)
+    ):
+        return None
     try:
         st = os.stat(full)
     except OSError:
