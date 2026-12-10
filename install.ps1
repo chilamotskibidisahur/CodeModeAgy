@@ -1,5 +1,5 @@
 $ErrorActionPreference = "Stop"
-$repoUrl = "https://github.com/chilamotskibidisahur/CodeModeAgy.git"
+$repoUrl = "https://github.com/memir-dev/CodeModeAgy.git"
 $toolsDir = Join-Path $env:USERPROFILE ".gemini\tools"
 $targetDir = Join-Path $toolsDir "CodeModeAgy"
 $legacyDir = Join-Path $toolsDir "code-mode-antigravity"

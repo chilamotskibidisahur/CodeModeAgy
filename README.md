@@ -4,7 +4,7 @@
 
 **Cut AI coding agent tool calls by 68% and token quota by up to 42% — with zero dependencies.**
 
-[![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
+[![CI](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
 [![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#security--safety-boundaries)
@@ -59,7 +59,7 @@ Every number below was parsed directly from live agent `transcript_full.jsonl` t
 Clone the repo and add `server.py` (full 3-tool split-privilege) or `memir/server.py` (standalone 2-tool `ir_read` + `ir_write`, `1,951 B`) to your MCP config:
 
 ```bash
-git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
+git clone https://github.com/memir-dev/CodeModeAgy.git
 ```
 
 ```json
@@ -79,7 +79,7 @@ git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
 
 **Manual clone & install (recommended for reviewing before running):**
 ```bash
-git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
+git clone https://github.com/memir-dev/CodeModeAgy.git
 cd CodeModeAgy
 python install_antigravity.py --write --auto
 python install_antigravity.py --doctor
@@ -90,12 +90,12 @@ python install_antigravity.py --doctor
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/memir-dev/CodeModeAgy/main/install.ps1 | iex
 ```
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/memir-dev/CodeModeAgy/main/install.sh | sh
 ```
 
 **Mode & loading flags (persisted across updates):**

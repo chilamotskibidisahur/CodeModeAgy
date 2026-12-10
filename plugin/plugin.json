@@ -3,11 +3,11 @@
   "displayName": "CodeModeAgy",
   "version": "1.1.2",
   "author": {
-    "name": "chilamotskibidisahur",
-    "url": "https://github.com/chilamotskibidisahur"
+    "name": "memir-dev",
+    "url": "https://github.com/memir-dev"
   },
-  "homepage": "https://github.com/chilamotskibidisahur/CodeModeAgy",
-  "repository": "https://github.com/chilamotskibidisahur/CodeModeAgy",
+  "homepage": "https://github.com/memir-dev/CodeModeAgy",
+  "repository": "https://github.com/memir-dev/CodeModeAgy",
   "license": "MIT",
   "description": "Auto split-privilege MCP, MemIR v1.1 RepoMap & Swarm engine: static read-only cm_read (zero exec, ASCII call-tree/callers/handoff, Plan Mode safe) + persistent py_exec (26 helpers, forgiving atomic edits, auto-.venv, 16-session Swarm isolation, sandbox-safe plugin CLI)."
 }

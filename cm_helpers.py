@@ -841,6 +841,18 @@ def grep(
                 if _matches_any_glob(os.path.basename(p), p, p, ft_globs)
             ]
 
+    def _try_append(item, warn=False):
+        if limit and len(hits) >= limit:
+            hits.truncated = True
+            if warn:
+                sys.stderr.write(
+                    "[code-mode] grep truncated at limit=%d (pass limit=0 or higher for all)\n"
+                    % limit
+                )
+            return False
+        hits.append(item)
+        return True
+
     ctx = max(0, min(int(context or 0), 10))
     for out_path in candidate_files:
         full = out_path if os.path.isabs(out_path) else os.path.join(cwd_abs, out_path)
@@ -860,24 +872,17 @@ def grep(
             if not matches:
                 continue
             if output_mode == "files_with_matches":
-                hits.append(out_path)
+                if not _try_append(out_path):
+                    return hits
             elif output_mode == "count":
-                hits.append((out_path, len(matches)))
+                if not _try_append((out_path, len(matches))):
+                    return hits
             else:
                 for m in matches:
                     lno = text.count("\n", 0, m.start()) + 1
                     snippet = m.group(0).replace("\r\n", "\n").splitlines()[0].strip()[:220]
-                    hits.append((out_path, lno, snippet))
-                    if limit and len(hits) >= limit:
-                        hits.truncated = True
-                        sys.stderr.write(
-                            "[code-mode] grep truncated at limit=%d (pass limit=0 or higher for all)\n"
-                            % limit
-                        )
+                    if not _try_append((out_path, lno, snippet), warn=True):
                         return hits
-            if limit and len(hits) >= limit:
-                hits.truncated = True
-                return hits
             continue
 
         lines = text.splitlines()
@@ -887,22 +892,18 @@ def grep(
             if rx.search(line):
                 file_count += 1
                 if output_mode == "files_with_matches":
-                    hits.append(out_path)
+                    if not _try_append(out_path):
+                        return hits
                     break
                 elif output_mode == "content":
                     matched_indices.append(idx)
                     if not ctx:
-                        if limit and len(hits) >= limit:
-                            hits.truncated = True
-                            sys.stderr.write(
-                                "[code-mode] grep truncated at limit=%d (pass limit=0 or higher for all)\n"
-                                % limit
-                            )
+                        if not _try_append((out_path, idx, line.strip()[:220]), warn=True):
                             return hits
-                        hits.append((out_path, idx, line.strip()[:220]))
 
         if output_mode == "count" and file_count > 0:
-            hits.append((out_path, file_count))
+            if not _try_append((out_path, file_count)):
+                return hits
         elif output_mode == "content" and ctx and matched_indices:
             emitted = set()
             for idx in matched_indices:
@@ -912,18 +913,8 @@ def grep(
                     if n in emitted:
                         continue
                     emitted.add(n)
-                    if limit and len(hits) >= limit:
-                        hits.truncated = True
-                        sys.stderr.write(
-                            "[code-mode] grep truncated at limit=%d (pass limit=0 or higher for all)\n"
-                            % limit
-                        )
+                    if not _try_append((out_path, n, lines[n - 1].strip()[:220]), warn=True):
                         return hits
-                    hits.append((out_path, n, lines[n - 1].strip()[:220]))
-
-        if limit and len(hits) >= limit:
-            hits.truncated = True
-            return hits
     return hits
 
 

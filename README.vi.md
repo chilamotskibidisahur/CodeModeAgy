@@ -4,7 +4,7 @@
 
 **Giảm 68% số lượt gọi tool và tới 42% token quota cho AI coding agent — hoàn toàn 0 dependency.**
 
-[![CI](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/chilamotskibidisahur/CodeModeAgy/actions/workflows/ci.yml)
+[![CI](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
 [![Version 1.1.2](https://img.shields.io/badge/version-1.1.2-2ea44f)](#3-mcp-tool--26-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#bảo-mật--biên-thực-thi)
@@ -59,7 +59,7 @@ Toàn bộ số liệu bên dưới được bóc trực tiếp từ log `transc
 Clone repo và gắn `server.py` (đầy đủ 3 tool tách quyền) hoặc `memir/server.py` (chỉ MemIR độc lập 2 tool `ir_read` + `ir_write`, `1,951 B`) vào cấu hình MCP:
 
 ```bash
-git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
+git clone https://github.com/memir-dev/CodeModeAgy.git
 ```
 
 ```json
@@ -79,7 +79,7 @@ git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
 
 **Clone & cài thủ công (khuyên dùng nếu muốn đọc code trước khi chạy):**
 ```bash
-git clone https://github.com/chilamotskibidisahur/CodeModeAgy.git
+git clone https://github.com/memir-dev/CodeModeAgy.git
 cd CodeModeAgy
 python install_antigravity.py --write --auto
 python install_antigravity.py --doctor
@@ -90,12 +90,12 @@ python install_antigravity.py --doctor
 
 **Windows (PowerShell):**
 ```powershell
-irm https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/memir-dev/CodeModeAgy/main/install.ps1 | iex
 ```
 
 **macOS / Linux:**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/chilamotskibidisahur/CodeModeAgy/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/memir-dev/CodeModeAgy/main/install.sh | sh
 ```
 
 **Các cờ cấu hình (tự lưu qua các lần cập nhật):**

@@ -1,7 +1,7 @@
 #!/usr/bin/env sh
 set -eu
 
-REPO_URL="https://github.com/chilamotskibidisahur/CodeModeAgy.git"
+REPO_URL="https://github.com/memir-dev/CodeModeAgy.git"
 TOOLS_DIR="${HOME}/.gemini/tools"
 TARGET_DIR="${TOOLS_DIR}/CodeModeAgy"
 
