@@ -64,6 +64,29 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+def _raw_headers_only_status(port: int, method: str, path: str, headers: dict) -> int:
+    """Send ONLY request headers (no body) over a raw socket and return the HTTP status code.
+
+    Deterministic across Windows/Linux/macOS: avoids TCP RST races that occur when a client is
+    still streaming a large body while the server rejects early (e.g. 413) and closes.
+    """
+    import socket
+    lines = [f"{method} {path} HTTP/1.1", f"Host: 127.0.0.1:{port}"]
+    lines += [f"{k}: {v}" for k, v in headers.items()]
+    raw = ("\r\n".join(lines) + "\r\n\r\n").encode("latin-1")
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as s:
+        s.sendall(raw)
+        buf = b""
+        while b"\r\n" not in buf:
+            chunk = s.recv(4096)
+            if not chunk:
+                break
+            buf += chunk
+    status_line = buf.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+    parts = status_line.split(" ")
+    return int(parts[1]) if len(parts) >= 2 and parts[1].isdigit() else -1
+
+
 class TestStreamableHTTPMCP(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -185,8 +208,11 @@ class TestStreamableHTTPMCP(unittest.TestCase):
             st_ct, _, _ = _http_req(port, "POST", "/mcp", {"Authorization": f"Bearer {token}", "Content-Type": "text/plain"}, b"hi")
             self.assertEqual(st_ct, 415)
 
-            # Oversized payload > 512 KB -> 413
-            st_big, _, _ = _http_req(port, "POST", "/mcp", auth_hdr, b" " * (513 * 1024))
+            # Oversized payload > 512 KB -> 413 (headers-only, rejected before any body is read)
+            st_big = _raw_headers_only_status(
+                port, "POST", "/mcp",
+                {**auth_hdr, "Content-Length": str(513 * 1024)},
+            )
             self.assertEqual(st_big, 413)
 
             # GET /mcp -> 405

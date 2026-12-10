@@ -40,6 +40,10 @@ jobs:
       - name: Run Remote Streamable HTTP & Sandbox MCP test suite
         run: python -u tests/test_http_mcp.py
 
+      - name: Run POSIX sandbox symlink traversal regression suite
+        if: runner.os != 'Windows'
+        run: python -u tests/test_sandbox_posix.py
+
       - name: Verify installer & doctor health check
         run: |
           python -u install_antigravity.py --write

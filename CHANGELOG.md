@@ -1,0 +1,60 @@
+# Changelog
+
+All notable changes to CodeModeAgy are documented here.
+The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses [Semantic Versioning](https://semver.org/).
+
+> Note: pre-`1.0.0` internal prototypes were tagged `v3.x` in early commit messages. Public versioning restarted at `1.0.0`.
+
+## [1.2.0] - 2026-12-10
+
+### Added
+- **`--sandbox` mode** (`CODEMODE_SANDBOX=1` / `CODEMODE_MODE=sandbox`) for `py_exec`: an irreversible CPython `sys.addaudithook` installed before helpers or user code load. It blocks subprocess, network, FFI (`ctypes`/`cffi`), `sqlite3`, registry, `_imp`, symlink/hardlink creation, directory/integer-FD path ops, protected env mutation, and reads/writes outside the pinned workspace root or touching `.git`/secret files. Path checks use only captured C primitives (`nt`/`posix`), so monkey-patching `os.path.*` or `builtins` does not weaken them.
+- **Remote Streamable HTTP transport** (`server.py --http`, `http_server.py`, MCP `2025-06-18`), zero dependencies: mandatory Bearer auth (`hmac.compare_digest`), `--readonly` by default, mandatory `Mcp-Session-Id` after `initialize`, per-HTTP-session worker isolation and cleanup, `Host`/`Origin` validation (DNS rebinding / CSRF), 64-connection cap, Slowloris body deadline, 512 KB body cap, separate rate limiters, and minimal `/health`.
+- **Automatic RAM isolation on repo switch** (`CODEMODE_AUTO_REPO_ISOLATE=1`, default): switching the `default` session to another Git repo or an external non-Git directory spawns an isolated worker instead of leaking stale variables.
+- `tests/test_http_mcp.py` and new `test_client.py` groups 41–42; POSIX symlink + `..` traversal regression test.
+- `CHANGELOG.md`.
+
+### Changed
+- Non-loopback `--http` binds now require a `>= 24`-char token, `--workspace-root`, and explicit `--allow-unsafe-split` for unsandboxed `--split`/`--minimal`.
+- `--http` ignores an inherited `CODEMODE_MODE=split|minimal` unless `CODEMODE_HTTP_ALLOW_UNSANDBOXED_SPLIT=1`.
+- `cm_helpers.py` and `memir/` avoid `shutil`/`tempfile`/`subprocess`/`signal` imports under `--sandbox`.
+
+### Security
+- Passed a 3-round independent read-only audit (11 + 5 findings, all closed).
+- Documented limits honestly: CPython audit hooks are in-process defense-in-depth, not an OS container; passive metadata probes (`os.stat`, `os.lstat`, `os.access`, `os.path.exists`) are not audited. Use `--readonly` or Docker/Podman/VM for untrusted repositories.
+
+## [1.1.2] - 2026-12-10
+
+### Added
+- `PRIVACY.md`, `SECURITY.md`, default secret-file guards (`.env*`, `*.pem`, `*.key`, `id_rsa`, `credentials.json`, `.ssh/`, `.aws/`, `.gnupg/`, `.kube/`) with git diff/log/show redaction, and `server.py --workspace-root` lock.
+- Animated vector `docs/demo.svg` and a streamlined README with a separate `BENCHMARKS.md`.
+
+### Fixed
+- `.git` guards in `read_slices`/`outline`/`search`; `grep(paths=...)`; relative `files:`/`count:` output; fast `file:fn` slicing; docstring-free `callers:`; false `truncated=True` in the pure-Python grep fallback.
+
+## [1.1.1] - 2026-12-08
+
+### Security
+- Hardened MemIR path/symlink/`.git` guards and translator sanitization; added the reproducible benchmark kit (`benchmarks/repro_agent_bench.py`).
+
+## [1.1.0] - 2026-12-08
+
+### Added
+- MemIR v1.1: multi-slice reads, exact `callers:`, inline handoff packs, ~2.2x faster scan, plugin bundling, MemIR CI tests.
+
+## [1.0.1] - 2026-12-07
+
+### Fixed
+- CLI multi-arg prefix search; added `cm_read` cwd auto-inference.
+
+## [1.0.0] - 2026-12-07
+
+### Added
+- First public release: split-privilege `cm_read` (static, zero-exec) + persistent `py_exec` REPL, `--readonly`/`--minimal` modes, mega-diff top dirs, Python/Luau outline signatures, `files:`/`count:` search, Swarm worktree isolation with a 16-session LRU pool, and the self-contained plugin sandbox CLI.
+
+[1.2.0]: https://github.com/memir-dev/CodeModeAgy/compare/4504cba...v1.2.0
+[1.1.2]: https://github.com/memir-dev/CodeModeAgy/compare/0a5676b...4504cba
+[1.1.1]: https://github.com/memir-dev/CodeModeAgy/compare/fc2e1d8...0a5676b
+[1.1.0]: https://github.com/memir-dev/CodeModeAgy/compare/1ec51b9...fc2e1d8
+[1.0.1]: https://github.com/memir-dev/CodeModeAgy/compare/9003220...1ec51b9
+[1.0.0]: https://github.com/memir-dev/CodeModeAgy/commit/9003220

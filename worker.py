@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""Persistent Python worker for CodeModeAgy v1.1.2.
+"""Persistent Python worker for CodeModeAgy v1.2.0.
 
 Features:
   - Preserves variables, imports, and functions across calls

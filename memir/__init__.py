@@ -40,7 +40,7 @@ from .syntax import (
 )
 from .translators import CompileResult, TranslatorAdapter, compile_ir, get_adapter, list_adapters, register_adapter
 
-__version__ = "1.1.2"
+__version__ = "1.2.0"
 
 
 def extract_project(root: str = ".") -> Tuple[IRDocument, Dict[str, IRSymbol]]:
