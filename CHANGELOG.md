@@ -5,6 +5,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 > Note: pre-`1.0.0` internal prototypes were tagged `v3.x` in early commit messages. Public versioning restarted at `1.0.0`.
 
+## [Unreleased]
+
+### Fixed
+- `--http` startup could stall for many seconds on macOS because `http.server.HTTPServer.server_bind()` performs a reverse-DNS `socket.getfqdn()` lookup. `CodeModeHTTPServer` now binds without it (the value was never used).
+- `tests/test_http_mcp.py` health wait now detects an early server exit and prints the server's stderr on timeout.
+
 ## [1.2.0] - 2026-12-10
 
 ### Added

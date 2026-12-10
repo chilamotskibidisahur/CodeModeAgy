@@ -19,15 +19,20 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 
-def _wait_health(port: int, timeout: float = 8.0) -> dict:
+def _wait_health(port: int, proc=None, timeout: float = 20.0) -> dict:
     deadline = time.monotonic() + timeout
+    last_status = None
     while time.monotonic() < deadline:
+        if proc is not None and proc.poll() is not None:
+            err = proc.stderr.read() if proc.stderr else ""
+            raise RuntimeError(f"HTTP server exited early (code {proc.returncode}). stderr:\n{err}")
         conn = None
         try:
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=1.5)
             conn.request("GET", "/health", headers={"Host": f"127.0.0.1:{port}"})
             resp = conn.getresponse()
             raw = resp.read()
+            last_status = resp.status
             if resp.status == 200:
                 return json.loads(raw.decode("utf-8"))
         except OSError:
@@ -38,7 +43,17 @@ def _wait_health(port: int, timeout: float = 8.0) -> dict:
                     conn.close()
                 except Exception:
                     pass
-    raise RuntimeError(f"HTTP server on port {port} did not become healthy within {timeout}s")
+    diag = ""
+    if proc is not None and proc.poll() is None:
+        proc.terminate()
+        try:
+            _, diag = proc.communicate(timeout=5)
+        except Exception:
+            diag = "<no stderr>"
+    raise RuntimeError(
+        f"HTTP server on port {port} did not become healthy within {timeout}s "
+        f"(last HTTP status: {last_status}). Server stderr:\n{diag}"
+    )
 
 
 def _http_req(port: int, method: str, path: str, headers: dict, body: bytes = b""):
@@ -176,7 +191,7 @@ class TestStreamableHTTPMCP(unittest.TestCase):
             encoding="utf-8",
         )
         try:
-            health = _wait_health(port)
+            health = _wait_health(port, proc)
             # Minimal /health leaks no mode, sandbox, version, or workspace paths
             self.assertEqual(health, {"status": "ok"})
 
@@ -299,7 +314,7 @@ class TestStreamableHTTPMCP(unittest.TestCase):
             encoding="utf-8",
         )
         try:
-            health = _wait_health(port)
+            health = _wait_health(port, proc)
             self.assertEqual(health, {"status": "ok"})
             auth_hdr = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
 
@@ -420,7 +435,7 @@ class TestStreamableHTTPMCP(unittest.TestCase):
                 encoding="utf-8",
             )
             try:
-                self.assertEqual(_wait_health(port), {"status": "ok"})
+                self.assertEqual(_wait_health(port, proc), {"status": "ok"})
                 auth_hdr = {"Authorization": f"Bearer {token}", "Content-Type": "application/json"}
                 init_body = json.dumps({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}}).encode("utf-8")
                 st_i, h_i, _ = _http_req(port, "POST", "/mcp", auth_hdr, init_body)

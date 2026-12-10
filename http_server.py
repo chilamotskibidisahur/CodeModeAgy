@@ -32,6 +32,7 @@ import os
 import re
 import secrets
 import socket
+import socketserver
 import sys
 import threading
 import time
@@ -272,6 +273,14 @@ class CodeModeHTTPServer(http.server.ThreadingHTTPServer):
         self._conn_sem = threading.Semaphore(max(4, int(max_conns)))
         self.sessions = _SessionRegistry(on_evict=self._cleanup_session_workers)
         super().__init__(server_address, handler_cls)
+
+    def server_bind(self):
+        """Bind without `socket.getfqdn()`: reverse-DNS lookups can stall startup for many seconds
+        (notably on macOS runners) and `server_name` is never used by this transport."""
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = str(host)
+        self.server_port = port
 
     def _cleanup_session_workers(self, sid: str):
         srv = self.mcp_server
