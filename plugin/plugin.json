@@ -9,5 +9,5 @@
   "homepage": "https://github.com/memir-dev/CodeModeAgy",
   "repository": "https://github.com/memir-dev/CodeModeAgy",
   "license": "MIT",
-  "description": "Auto split-privilege MCP, MemIR v1.1 RepoMap & Swarm engine: static read-only cm_read (zero exec, ASCII call-tree/callers/handoff, Plan Mode safe) + persistent py_exec (26 helpers, forgiving atomic edits, auto-.venv, 16-session Swarm isolation, sandbox-safe plugin CLI)."
+  "description": "Auto split-privilege MCP, MemIR v1.1 RepoMap & Swarm engine: static read-only cm_read (zero exec, ASCII call-tree/callers/handoff, Plan Mode safe) + persistent py_exec (25 helpers, forgiving atomic edits, auto-.venv, 16-session Swarm isolation, sandbox-safe plugin CLI)."
 }

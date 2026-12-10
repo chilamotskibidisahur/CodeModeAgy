@@ -68,7 +68,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     pcache.add_argument("--stdin", action="store_true")
     pcache.add_argument("--dry-run", action="store_true")
 
-    pcomp = sub.add_parser("compile", help="Compile MemIR document via selective TranslatorAdapter")
+    pcomp = sub.add_parser("compile", help="[Experimental] Compile MemIR document via selective TranslatorAdapter")
     pcomp.add_argument("--ir", default=None, help="Path to MemIR file or '-' for stdin (default: live repo map)")
     pcomp.add_argument("--target", "--target-dir", dest="target", required=True, help="Output directory inside workspace")
     pcomp.add_argument("--adapter", default=None, help="Adapter name (data_api | scene_ci)")

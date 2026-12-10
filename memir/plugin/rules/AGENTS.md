@@ -1,4 +1,4 @@
-# MemIR v1.1.2 — Tokenizer-Native Project IR & Naming Rules
+# MemIR v1.2.0 — Tokenizer-Native Project IR & Naming Rules
 
 > **Core Discipline:** Keep reads pure-ASCII, zero-spill (`<= 8,800 B`), and read-only via `ir_read`. Never overwrite hand-written user logic when using `ir_write(op="compile")`. Never dump full small files through an 8.8 KB-capped REPL — use parallel built-in `read_file` for whole small files (`<= 8`-file repos) and `ir_read(op="map"|"callers"|"slice"|"handoff")` on `>= 15`-file repos.
 
@@ -14,8 +14,8 @@
 | Check what changed since last checkpoint | `ir_read(op="delta", cwd="<repo>")` (after `ir_write(op="snapshot")`) |
 | Find undocumented/changed hot functions | `ir_read(op="stale", cwd="<repo>")` -> enrich via `ir_write(op="cache")` |
 | Record `!RULE`, `!DECISION`, `!DONE`, `!BUG`, `!NEXT` | `ir_write(op="memory", cwd="<repo>", payload="+ !RULE ...\n~ B1 ...")` |
-| Generate boilerplate from `T` / `route` lines | `ir_write(op="compile", adapter="data_api", target_dir="...", dry_run=true)` first, then `dry_run=false` |
-| Terminal Sandbox / no MCP | `python -m memir --cwd <repo> map|slice|handoff|stale|lint|delta|memory|compile` |
+| *(Experimental)* Generate boilerplate from `T` / `route` lines | `ir_write(op="compile", adapter="data_api", target_dir="...", dry_run=true)` first, then `dry_run=false` |
+| Terminal Sandbox / no MCP | `python -m memir --cwd <repo> map|slice|handoff|stale|lint|delta|memory` (`compile` is experimental) |
 
 ## 2. Grammar Cheat Sheet (Pure ASCII, Telegraphic <= 12 words)
 

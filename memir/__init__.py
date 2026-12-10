@@ -38,9 +38,22 @@ from .syntax import (
     render_unicode_tree,
     slice_utf8_bytes,
 )
-from .translators import CompileResult, TranslatorAdapter, compile_ir, get_adapter, list_adapters, register_adapter
 
 __version__ = "1.2.0"
+
+# Experimental selective translators (data_api, scene_ci) are NOT part of the core RepoMap engine.
+# They are imported lazily on first access so `import memir` stays lean and core reads never load them.
+_EXPERIMENTAL_TRANSLATOR_NAMES = frozenset(
+    {"CompileResult", "TranslatorAdapter", "compile_ir", "get_adapter", "list_adapters", "register_adapter"}
+)
+
+
+def __getattr__(name):
+    if name in _EXPERIMENTAL_TRANSLATOR_NAMES:
+        from . import translators as _translators
+
+        return getattr(_translators, name)
+    raise AttributeError("module %r has no attribute %r" % (__name__, name))
 
 
 def extract_project(root: str = ".") -> Tuple[IRDocument, Dict[str, IRSymbol]]:

@@ -8,7 +8,7 @@ Provides three tools for AI coding agents (Antigravity, Claude Code, Cursor, etc
   - py_exec  : execute Python in a named persistent session (thread-safe, multi-session,
                auto-reloads edited local .py modules, partial stdout + stack on timeout,
                ANSI-stripped shared-budget Smart Overflow <= 8800B -> _last_out/_last_err,
-               26 preloaded helpers including MemIR RepoMap, atomic apply_edits & auto-.venv)
+               25 preloaded helpers including MemIR RepoMap, atomic apply_edits & auto-.venv)
   - py_reset : reset one session or all sessions ('*')
 
 Protocol: MCP stdio, JSON-RPC 2.0 (one JSON message per line).

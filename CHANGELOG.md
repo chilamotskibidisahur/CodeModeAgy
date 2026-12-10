@@ -7,6 +7,11 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+### Changed
+- **Scope clarified into Core / Optional / Experimental tiers** (README + README.vi). Core = `cm_read` + `py_exec` + MemIR map; Optional = `--sandbox`, `--http`, standalone MemIR server/CLI, Antigravity installer; Experimental = MemIR selective translators.
+- MemIR translators (`data_api`, `scene_ci`) are now **experimental and lazy-loaded**: `import memir` and all read paths no longer import `memir.translators`; it loads only when `compile_ir` / `ir_write(op="compile")` / `python -m memir compile` is used.
+- `compile_ir` is **no longer preloaded into `py_exec` globals** (25 helpers instead of 26) and was removed from the agent routing rules. It remains available as `cm_helpers.compile_ir(...)`, `memir.compile_ir(...)`, `ir_write(op="compile")`, and the CLI.
+
 ### Fixed
 - `--http` startup could stall for many seconds on macOS because `http.server.HTTPServer.server_bind()` performs a reverse-DNS `socket.getfqdn()` lookup. `CodeModeHTTPServer` now binds without it (the value was never used).
 - `tests/test_http_mcp.py` health wait now detects an early server exit and prints the server's stderr on timeout.

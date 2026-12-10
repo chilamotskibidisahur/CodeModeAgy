@@ -91,7 +91,7 @@ IR_WRITE_TOOL = {
     "name": "ir_write",
     "description": (
         "Atomic MemIR write tool (workspace-guarded, preserves hand-written code outside @memir:begin..end). "
-        "op: cache (JSON summaries), memory (delta +/~/-), compile (selective scaffold, dry_run=true default), snapshot."
+        "op: cache (JSON summaries), memory (delta +/~/-), snapshot, compile (experimental scaffold, dry_run=true default)."
     ),
     "annotations": {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": False},
     "inputSchema": {
@@ -100,7 +100,7 @@ IR_WRITE_TOOL = {
             "op": {"type": "string", "enum": ["cache", "memory", "compile", "snapshot"]},
             "cwd": {"type": "string", "description": "Workspace root dir."},
             "payload": {"type": "string", "description": "JSON dict (cache/options), memory delta text, or MemIR text (compile)."},
-            "adapter": {"type": "string", "description": "Translator adapter (data_api | scene_ci)."},
+            "adapter": {"type": "string", "description": "Experimental translator (data_api | scene_ci)."},
             "target_dir": {"type": "string", "description": "Output dir inside cwd for compile."},
             "dry_run": {"type": "boolean", "description": "Preview only (default true for compile, false for cache/memory)."},
         },

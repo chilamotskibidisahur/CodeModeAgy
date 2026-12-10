@@ -6,12 +6,12 @@
 
 [![CI](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2ea44f)](#the-3-mcp-tools--26-preloaded-helpers)
+[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2ea44f)](#the-3-mcp-tools--25-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#security--safety-boundaries)
 [![Privacy Policy](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%200%20telemetry-2ea44f)](PRIVACY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [Benchmarks](BENCHMARKS.md) · [Tools & MemIR](#the-3-mcp-tools--26-preloaded-helpers) · [Swarm & CLI](#swarm--terminal-sandbox-cli) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [FAQ](#faq)
+English · [Tiếng Việt](README.vi.md) · [Quick Start](#quick-start) · [What's Inside](#whats-inside-core-vs-optional-vs-experimental) · [Benchmarks](BENCHMARKS.md) · [Tools & MemIR](#the-3-mcp-tools--25-preloaded-helpers) · [Swarm & CLI](#swarm--terminal-sandbox-cli) · [Privacy](PRIVACY.md) · [Security](SECURITY.md) · [FAQ](#faq)
 
 </div>
 
@@ -25,6 +25,20 @@ A local [MCP](https://modelcontextprotocol.io/) server that pairs a **static rea
 - **Map 300+ file repos without blowing context:** Built-in **MemIR** compresses a `10.77 MB` monorepo into an `8.6 KB` pure-ASCII call-graph (`141 ms` warm, `-42.1%` token quota).
 - **Safe split-privilege by default:** `cm_read` is strictly static & zero-exec (`readOnlyHint: true`, safe for Plan Mode & auto-allow). Need hard read-only lockdown? Pass `--readonly` to physically disable `py_exec`.
 - **Zero `pip install`, zero telemetry:** 100% Python `>= 3.8` standard library.
+
+---
+
+## What's Inside (Core vs Optional vs Experimental)
+
+**CodeModeAgy is one thing:** a local MCP server that lets an AI agent *read a repo cheaply* (`cm_read` + MemIR map) and *edit/verify in batches* (`py_exec`). Everything else is opt-in.
+
+| Tier | What | Enabled by default? | Stability |
+|---|---|---|---|
+| **Core** | `cm_read` (search / outline / slices / diff / MemIR `map`, `callers:`, `handoff:`) · `py_exec` + `py_reset` with 25 preloaded helpers · secret-file guards · `--readonly` · `--workspace-root` | Yes (stdio) | Stable — covered by CI on Windows, Ubuntu, macOS |
+| **Optional** | `--sandbox` (in-process CPython guardrail for `py_exec`) · `--http` remote Streamable HTTP transport · standalone MemIR server/CLI (`memir/server.py`, `python -m memir`) · Antigravity plugin installer & `SessionStart` hook | No — pass a flag or run separately | Stable, but read the trade-offs in [SECURITY.md](SECURITY.md) |
+| **Experimental** | MemIR selective translators (`ir_write(op="compile")`, `python -m memir compile`; adapters `data_api`, `scene_ci`) | No — never loaded unless you call `compile` | May change or be removed; not part of the agent routing rules |
+
+> If you only want the core: run `server.py` (or `server.py --readonly`) and ignore everything else.
 
 ---
 
@@ -77,7 +91,7 @@ git clone https://github.com/memir-dev/CodeModeAgy.git
 *(Add `"--readonly"` in `args` to physically disable `py_exec`, or `"--sandbox"` to lock `py_exec` with an irreversible CPython `sys.addaudithook` blocking network, subprocesses, `.git`, `.env`/secrets, and paths outside `--workspace-root`. See [PRIVACY.md](PRIVACY.md) & [SECURITY.md](SECURITY.md) for Claude Desktop / Claude Code privacy-hardened profiles.)*
 
 <details>
-<summary><b>Remote MCP Mode (Streamable HTTP + Bearer Auth — for Claude Web / Remote Hosts)</b></summary>
+<summary><b>Optional — Remote MCP Mode (Streamable HTTP + Bearer Auth — for Claude Web / Remote Hosts)</b></summary>
 
 CodeModeAgy includes a zero-dependency **MCP Streamable HTTP (`2025-06-18`)** server (`http_server.py` / `server.py --http`) using Python's stdlib `ThreadingHTTPServer`:
 
@@ -142,7 +156,7 @@ python install_antigravity.py --uninstall         # Clean uninstall (backs up co
   1–2 known small files (<= 800 lines)          ──► Built-in read_file (parallel, 0 ms local allowlist)
   Medium/large repos (>= 15 files) / handoffs   ──► cm_read(op="map") (static read-only MemIR ASCII call-tree)
   >= 2 searches / outlines / slices / diffs     ──► cm_read(op="search"|"outline"|"slices"|"diff") (zero exec)
-  >= 2 edits + verify / .venv checks / RAM work ──► py_exec (26 helpers, persistent RAM, auto .venv)
+  >= 2 edits + verify / .venv checks / RAM work ──► py_exec (25 helpers, persistent RAM, auto .venv)
   Swarm parallel workers (share / branch)       ──► py_exec(session="<worker>", cwd="<worktree>") or auto wt_*
   Subagents / Terminal Sandbox (no MCP)         ──► python ~/.gemini/config/plugins/code-mode/cm_helpers.py <cmd>
 ```
@@ -150,14 +164,14 @@ python install_antigravity.py --uninstall         # Clean uninstall (backs up co
 | Component | Path | Role |
 |---|---|---|
 | **MCP Stdio Server** | [server.py](server.py) | Thread-safe JSON-RPC 2.0 (`cm_read` + `py_exec`/`py_reset`; `--split` / `--readonly` / `--minimal`), 16-session LRU pool |
-| **MemIR v1.1 Engine** | [memir/](memir/) · [memir/server.py](memir/server.py) | Pure-ASCII RepoMap, call-graph, `.memir/` hash cache & session memory, `pack_handoff`, selective translators (`data_api`, `scene_ci`), standalone MCP & CLI |
+| **MemIR v1.1 Engine** | [memir/](memir/) · [memir/server.py](memir/server.py) | Pure-ASCII RepoMap, call-graph, `.memir/` hash cache & session memory, `pack_handoff`, standalone MCP & CLI *(experimental translators live in [memir/translators/](memir/translators/) and load only on demand)* |
 | **Persistent Worker** | [worker.py](worker.py) | Per-session Python REPL, shared `8,800 B` inline budget (`_last_out`/`_last_err`), live hot-reload for local `.py` + `cm_helpers.py`, timeout stack capture |
-| **26 Helpers + CLI** | [cm_helpers.py](cm_helpers.py) | All 26 preloaded helpers + self-contained CLI (`map`, `outline`, `search`, `slices`, `edits`, `checks`, `diff`) |
+| **25 Helpers + CLI** | [cm_helpers.py](cm_helpers.py) | All 25 preloaded helpers + self-contained CLI (`map`, `outline`, `search`, `slices`, `edits`, `checks`, `diff`) |
 | **Startup Hook & Rules** | [session_start.py](session_start.py) · [plugin/rules/AGENTS.md](plugin/rules/AGENTS.md) | Non-blocking `<= 1.5 KB` `SessionStart` snapshot + compact (`~5.9 KB`) hybrid routing rules |
 
 ---
 
-## The 3 MCP Tools & 26 Preloaded Helpers
+## The 3 MCP Tools & 25 Preloaded Helpers
 
 | Task | Preferred Tool | Highlights |
 |---|---|---|
@@ -167,7 +181,7 @@ python install_antigravity.py --uninstall         # Clean uninstall (backs up co
 | **`>= 2` parallel build/lint/test commands or `.venv` scripts** | **`py_exec`**: `run_checks`, `use_venv`, `venv_exec` | Concurrent pool, auto-activates nearest `.venv`, kills full process trees on timeout |
 | **Clear stale RAM + run fresh code in 1 turn** | **`py_exec(..., reset=True)`** / `py_reset` (`468 B`) | Drops stale globals without an extra round-trip |
 
-### Built-in MemIR v1.1 (Dual-Use Project IR & Selective Translators)
+### Built-in MemIR v1.1 (Tokenizer-Native Project IR)
 
 ```text
 @proj myapp | stack:py,sqlite | profile:web
@@ -181,7 +195,19 @@ T users(id int pk, email text unique, role text)
 
 - **3 Dynamic Zero-Spill LOD Levels (`<= 8,800 B`):** LOD 0 (overview + hot nodes ranked by `in_degree*2 + out_degree`), LOD 1 (scoped/1-hop neighborhood), LOD 2 (`~ / + / -` delta since `.memir/snapshot.json`).
 - **Tier-2 `.memir/` Cache & Session Memory:** `.memir/cache.json` keys telegraphic summaries by `body_sha1` (auto-tagging `[stale]` on edits); `.memir/memory.ir` persists `!RULE`/`!DECISION`/`!DONE`/`!BUG`/`!NEXT`; `pack_handoff(task)` bundles relevant symbols + rules + inline short bodies for subagents or post-`/compact` recovery.
-- **Selective Plug-in Translators (`TranslatorAdapter`):** Compiles `T` / `route` specs (`data_api`: SQL, Python dataclasses, TypeScript interfaces, router & test stubs; `scene_ci`: CI workflow / 3D manifest demo) with `dry_run=True` default and **`@memir:begin .. @memir:end` markers that never overwrite hand-written code**.
+
+<details>
+<summary><b>Experimental — MemIR selective translators (<code>compile</code>)</b></summary>
+
+`TranslatorAdapter` compiles `T` / `route` specs into scaffolds (`data_api`: SQL, Python dataclasses, TypeScript interfaces, router & test stubs; `scene_ci`: CI workflow / 3D manifest demo). It defaults to `dry_run=True` and writes only inside `@memir:begin .. @memir:end` markers, so hand-written code is never overwritten.
+
+This is **experimental**: it is not preloaded into `py_exec`, not mentioned in the agent routing rules, and only imported when you call `compile`. The API may change or be removed.
+
+```bash
+python -m memir --cwd /repo compile --adapter data_api --target gen --dry-run
+```
+
+</details>
 
 <details>
 <summary><b>Example <code>cm_read</code>, <code>py_exec</code> & standalone <code>memir</code> calls</b></summary>
@@ -201,9 +227,8 @@ print(apply_edits([
 ```
 
 ```bash
-# Standalone MemIR CLI or MCP server (ir_read 1,010B + ir_write 941B)
+# Standalone MemIR CLI or MCP server (ir_read 1,010B + ir_write 949B)
 python -m memir --cwd /repo map
-python -m memir --cwd /repo compile --adapter data_api --target gen --dry-run
 python -u /path/to/CodeModeAgy/memir/server.py --workspace-root /repo
 ```
 
@@ -236,7 +261,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
   - **`--split` (default on stdio):** Static zero-exec `cm_read` + host-privilege `py_exec` (same trust tier as a local shell).
 - **Default secret & credential-file privacy guard:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `read_json`, `tree`, `git_diff_summary`, and `git()` automatically block or redact sensitive secret files by default — `.env` / `.env.*` *(preserving non-secret templates like `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, and `.ssh`/`.aws`/`.gnupg`/`.kube` directories (resolved across symlinks & Windows junctions, including parent-directory junctions). Set `CODEMODE_ALLOW_SECRETS=1` only if you intentionally opt in locally (blocked inside `--sandbox`).
 - **Workspace boundary, repo-aware RAM isolation & `.git` guards:** Both `server.py` and `memir/server.py` support `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`). Switching between distinct Git repositories on the `default` session automatically isolates RAM into `repo_<name>_<hash>` so stale variables never leak across repos (`CODEMODE_AUTO_REPO_ISOLATE=1` default). All path guards resolve symlinks and Windows directory junctions (incl. dangling junctions), block `.git`/`.GIT`/`.git.`, NUL bytes, and Windows ADS (`file:stream`).
-- **Injection-hardened translators, read-only `git` & Streamable HTTP defenses:** Translators default to `dry_run=True` and block `@memir:begin/end` marker injection. `git()` enforces a strict read-only allowlist, blocks raw blob dumps (`git show <blob_sha>`, `git cat-file -p`), `--ext-diff`/`--no-prefix`, and redacts secret diff blocks. Remote `--http` defaults to `--readonly`, requires Bearer auth + `--workspace-root` on non-loopback hosts, and enforces `Host`/`Origin` DNS-rebinding checks and per-IP rate limiting.
+- **Injection-hardened experimental translators, read-only `git` & Streamable HTTP defenses:** Translators default to `dry_run=True` and block `@memir:begin/end` marker injection. `git()` enforces a strict read-only allowlist, blocks raw blob dumps (`git show <blob_sha>`, `git cat-file -p`), `--ext-diff`/`--no-prefix`, and redacts secret diff blocks. Remote `--http` defaults to `--readonly`, requires Bearer auth + `--workspace-root` on non-loopback hosts, and enforces `Host`/`Origin` DNS-rebinding checks and per-IP rate limiting.
 - **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero remote cloud backend, zero client binary patching.
 
 ### Known Limitations & Tradeoffs
@@ -275,7 +300,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 <summary><b>How does <code>cm_read + py_exec</code> compare to pure static multi-tool MCP servers?</b></summary>
 
 - **Read-only (`cm_read`)** uses a static, zero-exec flat JSON schema (`readOnlyHint: true`) so hosts can auto-allow exploration while prompting on `py_exec`, and `--readonly` removes code execution completely at the MCP layer.
-- **Write/compute (`py_exec`)** packs 26 composable helpers in `2,779 B` total (~1.9× smaller than 5-tool servers), avoids nested-JSON argument corruption in Lazy mode, and combines search + edits + `.venv` verification in 1 round-trip. If your policy requires native per-hunk UI accept/reject cards or separate host approval between file edits and shell commands, run with `--readonly`.
+- **Write/compute (`py_exec`)** packs 25 composable helpers in `2,779 B` total (~1.9× smaller than 5-tool servers), avoids nested-JSON argument corruption in Lazy mode, and combines search + edits + `.venv` verification in 1 round-trip. If your policy requires native per-hunk UI accept/reject cards or separate host approval between file edits and shell commands, run with `--readonly`.
 
 </details>
 
@@ -299,8 +324,9 @@ When many MCP servers/skills exceed Antigravity's `customization_budget`, it evi
 
 ```bash
 python -u test_client.py            # 42-group MCP JSON-RPC, Swarm, --sandbox, repo-isolation, .venv & CLI suite
-python -u tests/test_memir.py       # 11-group MemIR call-graph, cache, handoff, translator & privacy suite
+python -u tests/test_memir.py       # 11-group MemIR call-graph, cache, handoff, experimental translator & privacy suite
 python -u tests/test_http_mcp.py    # Remote Streamable HTTP, Bearer auth, DNS-rebinding & HTTP sandbox suite
+python -u tests/test_sandbox_posix.py  # POSIX-only: --sandbox symlink + '..' traversal regression (skipped on Windows)
 python -u install_antigravity.py --doctor
 ```
 

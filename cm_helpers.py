@@ -3474,7 +3474,10 @@ def render_memir_delta(root=".", max_chars=7800):
 
 
 def compile_ir(ir_input, target_dir, root=".", adapter=None, dry_run=True, options=None):
-    """Compile MemIR via pluggable TranslatorAdapter (dry_run=True by default; preserves user code)."""
+    """[Experimental, not preloaded] Compile MemIR via TranslatorAdapter (dry_run=True default; preserves user code).
+
+    Call as `cm_helpers.compile_ir(...)` or use `python -m memir compile`. Not exposed in py_exec globals.
+    """
     return _load_memir_module().compile_ir(
         ir_input, target_dir=target_dir, workspace_root=root, adapter_name=adapter, dry_run=dry_run, options=options
     ).to_dict()
@@ -3508,7 +3511,6 @@ def get_helpers():
         "pack_handoff": pack_handoff,
         "lint_symbol_names": lint_symbol_names,
         "apply_memory_delta": apply_memory_delta,
-        "compile_ir": compile_ir,
     }
 
 
