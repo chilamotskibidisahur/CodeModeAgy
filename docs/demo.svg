@@ -1,172 +1,727 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="540" viewBox="0 0 960 540">
-  <style>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600">
+  <defs>
+    <linearGradient id="bg-win" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0e131b"/>
+      <stop offset="100%" stop-color="#090c11"/>
+    </linearGradient>
+
+    <linearGradient id="laser-grad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0"/>
+      <stop offset="72%" stop-color="#38bdf8" stop-opacity="0.24"/>
+      <stop offset="95%" stop-color="#79c0ff" stop-opacity="0.88"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="1"/>
+    </linearGradient>
+
+    <radialGradient id="glow-red" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#f85149" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#f85149" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-emerald" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#3fb950" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#3fb950" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow-amber" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#d29922" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#d29922" stop-opacity="0"/>
+    </radialGradient>
+
+    <pattern id="dot-grid" width="22" height="22" patternUnits="userSpaceOnUse">
+      <circle cx="2" cy="2" r="1.05" fill="#1d2635"/>
+    </pattern>
+
+    <clipPath id="vp-left">
+      <rect x="17" y="133" width="538" height="378" rx="6"/>
+    </clipPath>
+    <clipPath id="vp-right-code">
+      <rect x="578" y="274" width="356" height="140" rx="6"/>
+    </clipPath>
+  </defs>
+
+  <style><![CDATA[
     .mono {
       font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
     }
-    .s1 { animation: fade1 14s infinite; }
-    .s2 { animation: fade2 14s infinite; opacity: 0; }
-    .s3 { animation: fade3 14s infinite; opacity: 0; }
-    .s4 { animation: fade4 14s infinite; opacity: 0; }
+    .sans {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Helvetica, Arial, sans-serif;
+    }
 
-    .p1 { animation: pill1 14s infinite; }
-    .p2 { animation: pill2 14s infinite; }
-    .p3 { animation: pill3 14s infinite; }
-    .p4 { animation: pill4 14s infinite; }
-    .bar { animation: progress 14s linear infinite; }
+    /* === CAMERA RIG 1 (Step 1: Raw 306F -> Subtle Push-in -> 2.55x Dive into ApplyDamage) === */
+    .cam-1 {
+      animation: kf_cam1 18s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    @keyframes kf_cam1 {
+      0%     { opacity: 0; transform: translate(0px, 0px) scale(1.05); }
+      1.8%   { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      11.5%  { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      16.0%  { opacity: 1; transform: translate(-4px, 0px) scale(1.025); }
+      24.2%  { opacity: 1; transform: translate(-4px, 0px) scale(1.025); }
+      28.8%  { opacity: 0; transform: translate(-372px, 171px) scale(2.55); }
+      97.5%  { opacity: 0; transform: translate(0px, 0px) scale(1.05); }
+      100%   { opacity: 0; transform: translate(0px, 0px) scale(1.05); }
+    }
 
-    @keyframes fade1 {
-      0%, 22% { opacity: 1; }
-      25%, 97% { opacity: 0; }
+    /* === CAMERA RIG 2-3 (Step 2 Bowtie -> Step 3 Atomic Pulse -> Step 4 Dim Behind Summary) === */
+    .cam-23 {
+      opacity: 0;
+      animation: kf_cam23 18s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+    }
+    @keyframes kf_cam23 {
+      0%, 25.4% { opacity: 0; transform: translate(0px, 14px) scale(0.58); }
+      29.4%     { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      51.5%     { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      53.6%     { opacity: 1; transform: translate(0px, -3px) scale(1.032); }
+      56.2%     { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      74.8%     { opacity: 1; transform: translate(0px, 0px) scale(1.0); }
+      77.8%     { opacity: 0.16; transform: translate(0px, -8px) scale(0.93); }
+      96.5%     { opacity: 0.16; transform: translate(0px, -8px) scale(0.93); }
+      99.5%, 100% { opacity: 0; transform: translate(0px, 0px) scale(0.88); }
+    }
+
+    /* === STEP 1 RAW vs PRUNED LAYERS (NON-OVERLAPPING AT LASER SWEEP!) === */
+    .s1-raw { animation: kf_s1raw 18s ease-out infinite; }
+    @keyframes kf_s1raw {
+      0%, 10.8% { opacity: 1; }
+      11.8%, 98.2% { opacity: 0; }
       100% { opacity: 1; }
     }
-    @keyframes fade2 {
-      0%, 22% { opacity: 0; }
-      25%, 47% { opacity: 1; }
-      50%, 100% { opacity: 0; }
+    .s1-pruned { opacity: 0; animation: kf_s1pr 18s ease-out infinite; }
+    @keyframes kf_s1pr {
+      0%, 12.0% { opacity: 0; }
+      13.2%, 28.8% { opacity: 1; }
+      30.2%, 100% { opacity: 0; }
     }
-    @keyframes fade3 {
-      0%, 47% { opacity: 0; }
-      50%, 72% { opacity: 1; }
-      75%, 100% { opacity: 0; }
+    .s1-pruned-hud { opacity: 0; animation: kf_s1prh 18s ease-out infinite; }
+    @keyframes kf_s1prh {
+      0%, 12.0% { opacity: 0; }
+      13.2%, 24.6% { opacity: 1; }
+      25.6%, 100% { opacity: 0; }
     }
-    @keyframes fade4 {
-      0%, 72% { opacity: 0; }
-      75%, 97% { opacity: 1; }
+    .s2-only-tag { animation: kf_s2tag 18s ease-out infinite; }
+    @keyframes kf_s2tag {
+      0%, 51.8% { opacity: 1; }
+      52.6%, 98.5% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+
+    /* === LASER SCAN SWEEP (Step 1) === */
+    .laser-beam { opacity: 0; animation: kf_laser 18s cubic-bezier(0.4, 0, 0.2, 1) infinite; }
+    @keyframes kf_laser {
+      0%, 9.6% { opacity: 0; transform: translateX(-60px); }
+      10.4%    { opacity: 1; transform: translateX(-18px); }
+      14.4%    { opacity: 1; transform: translateX(545px); }
+      15.4%, 100% { opacity: 0; transform: translateX(570px); }
+    }
+
+    .w-target-raw { stroke-dasharray: 100; animation: kf_wtr 18s ease-out infinite; }
+    @keyframes kf_wtr {
+      0%, 0.8% { stroke-dashoffset: 100; }
+      3.5%, 100% { stroke-dashoffset: 0; }
+    }
+
+    .noise-0{animation:kf_noise_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_0{0%,0.30%{opacity:0;transform:translateX(-12px) scale(0.96);}1.90%,10.60%{opacity:1;transform:translate(0,0) scale(1);}13.20%,97%{opacity:0;transform:translate(-22px,64px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-0{stroke-dasharray:100;animation:kf_nwire_0 18s ease-out infinite;}@keyframes kf_nwire_0{0%,0.30%{stroke-dashoffset:100;}2.70%,100%{stroke-dashoffset:0;}}
+    .noise-1{animation:kf_noise_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_1{0%,0.65%{opacity:0;transform:translateX(-12px) scale(0.96);}2.25%,10.88%{opacity:1;transform:translate(0,0) scale(1);}13.48%,97%{opacity:0;transform:translate(-22px,44px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-1{stroke-dasharray:100;animation:kf_nwire_1 18s ease-out infinite;}@keyframes kf_nwire_1{0%,0.65%{stroke-dashoffset:100;}3.05%,100%{stroke-dashoffset:0;}}
+    .noise-2{animation:kf_noise_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_2{0%,1.00%{opacity:0;transform:translateX(-12px) scale(0.96);}2.60%,11.16%{opacity:1;transform:translate(0,0) scale(1);}13.76%,97%{opacity:0;transform:translate(-22px,24px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-2{stroke-dasharray:100;animation:kf_nwire_2 18s ease-out infinite;}@keyframes kf_nwire_2{0%,1.00%{stroke-dashoffset:100;}3.40%,100%{stroke-dashoffset:0;}}
+    .noise-3{animation:kf_noise_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_3{0%,1.35%{opacity:0;transform:translateX(-12px) scale(0.96);}2.95%,11.44%{opacity:1;transform:translate(0,0) scale(1);}14.04%,97%{opacity:0;transform:translate(-22px,-24px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-3{stroke-dasharray:100;animation:kf_nwire_3 18s ease-out infinite;}@keyframes kf_nwire_3{0%,1.35%{stroke-dashoffset:100;}3.75%,100%{stroke-dashoffset:0;}}
+    .noise-4{animation:kf_noise_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_4{0%,1.70%{opacity:0;transform:translateX(-12px) scale(0.96);}3.30%,11.72%{opacity:1;transform:translate(0,0) scale(1);}14.32%,97%{opacity:0;transform:translate(-22px,-44px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-4{stroke-dasharray:100;animation:kf_nwire_4 18s ease-out infinite;}@keyframes kf_nwire_4{0%,1.70%{stroke-dashoffset:100;}4.10%,100%{stroke-dashoffset:0;}}
+    .noise-5{animation:kf_noise_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_noise_5{0%,2.05%{opacity:0;transform:translateX(-12px) scale(0.96);}3.65%,12.00%{opacity:1;transform:translate(0,0) scale(1);}14.60%,97%{opacity:0;transform:translate(-22px,-64px) scale(0.7,0.25);}100%{opacity:0;transform:translateX(-12px) scale(0.96);}}.nwire-5{stroke-dasharray:100;animation:kf_nwire_5 18s ease-out infinite;}@keyframes kf_nwire_5{0%,2.05%{stroke-dashoffset:100;}4.45%,100%{stroke-dashoffset:0;}}
+
+    .s1-fold-top { opacity: 0; animation: kf_ft 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_ft {
+      0%, 12.6% { opacity: 0; transform: translateY(-14px) scale(0.95); }
+      15.4%, 28.8% { opacity: 1; transform: translateY(0) scale(1); }
+      30.5%, 100% { opacity: 0; }
+    }
+    .s1-fold-bot { opacity: 0; animation: kf_fb 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_fb {
+      0%, 13.0% { opacity: 0; transform: translateY(14px) scale(0.95); }
+      15.8%, 28.8% { opacity: 1; transform: translateY(0) scale(1); }
+      30.5%, 100% { opacity: 0; }
+    }
+
+    .hot-wire-0 { stroke-dasharray: 100; opacity: 0; animation: kf_hw0 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hw0 {
+      0%, 13.4% { stroke-dashoffset: 100; opacity: 0; }
+      13.7% { opacity: 1; }
+      16.2%, 28.8% { stroke-dashoffset: 0; opacity: 1; }
+      30.5%, 100% { opacity: 0; }
+    }
+    .hot-pulse-0 { stroke-dasharray: 18 82; opacity: 0; animation: kf_hp0 18s linear infinite; }
+    @keyframes kf_hp0 {
+      0%, 16.4% { opacity: 0; stroke-dashoffset: 100; }
+      17.2% { opacity: 1; stroke-dashoffset: 100; }
+      24.2% { opacity: 1; stroke-dashoffset: -100; }
+      25.5%, 100% { opacity: 0; }
+    }
+    .hot-card-0 { opacity: 0; animation: kf_hc0 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hc0 {
+      0%, 14.3% { opacity: 0; transform: translateX(-14px) scale(0.93); }
+      16.9%, 28.8% { opacity: 1; transform: translateX(0) scale(1); }
+      30.5%, 100% { opacity: 0; }
+    }
+
+    .hot-wire-1 { stroke-dasharray: 100; opacity: 0; animation: kf_hw1 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hw1 {
+      0%, 14.5% { stroke-dashoffset: 100; opacity: 0; }
+      14.8% { opacity: 1; }
+      17.3%, 28.8% { stroke-dashoffset: 0; opacity: 1; }
+      30.5%, 100% { opacity: 0; }
+    }
+    .hot-card-1 { opacity: 0; animation: kf_hc1 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hc1 {
+      0%, 15.4% { opacity: 0; transform: translateX(-14px) scale(0.93); }
+      18.0%, 28.8% { opacity: 1; transform: translateX(0) scale(1); }
+      30.5%, 100% { opacity: 0; }
+    }
+
+    .hot-wire-2 { stroke-dasharray: 100; opacity: 0; animation: kf_hw2 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hw2 {
+      0%, 15.6% { stroke-dashoffset: 100; opacity: 0; }
+      15.9% { opacity: 1; }
+      18.4%, 28.8% { stroke-dashoffset: 0; opacity: 1; }
+      30.5%, 100% { opacity: 0; }
+    }
+    .hot-card-2 { opacity: 0; animation: kf_hc2 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_hc2 {
+      0%, 16.5% { opacity: 0; transform: translateX(-14px) scale(0.93); }
+      19.0%, 28.8% { opacity: 1; transform: translateX(0) scale(1); }
+      30.5%, 100% { opacity: 0; }
+    }
+
+    .radar-ring { transform-box: fill-box; transform-origin: center; animation: kf_radar 1.8s ease-out infinite; }
+    @keyframes kf_radar {
+      0% { transform: scale(1); opacity: 0.9; }
+      100% { transform: scale(3.0); opacity: 0; }
+    }
+
+    .reticle-lock { opacity: 0; animation: kf_ret 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_ret {
+      0%, 21.8% { opacity: 0; transform: scale(1.22); }
+      23.8%, 27.6% { opacity: 1; transform: scale(1.0); }
+      29.2%, 100% { opacity: 0; transform: scale(0.96); }
+    }
+
+    /* === STEP 2 BOWTIE & ROLE LABELS === */
+    .cw-0{stroke-dasharray:100;animation:kf_cw_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_cw_0{0%,27.60%{stroke-dashoffset:100;opacity:0;}27.85%{opacity:1;}29.90%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.ccard-0{opacity:0;animation:kf_ccard_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_ccard_0{0%,28.50%{opacity:0;transform:translateX(16px) scale(0.92);}30.40%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.cpulse-0{stroke-dasharray:16 84;opacity:0;animation:kf_cpulse_0 18s linear infinite;}@keyframes kf_cpulse_0{0%,30.30%{opacity:0;stroke-dashoffset:100;}31.10%{opacity:0.95;stroke-dashoffset:100;}51.5%{opacity:0.95;stroke-dashoffset:-140;}53%,100%{opacity:0;stroke-dashoffset:-140;}}
+    .cw-1{stroke-dasharray:100;animation:kf_cw_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_cw_1{0%,28.50%{stroke-dashoffset:100;opacity:0;}28.75%{opacity:1;}30.80%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.ccard-1{opacity:0;animation:kf_ccard_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_ccard_1{0%,29.40%{opacity:0;transform:translateX(16px) scale(0.92);}31.30%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.cpulse-1{stroke-dasharray:16 84;opacity:0;animation:kf_cpulse_1 18s linear infinite;}@keyframes kf_cpulse_1{0%,31.20%{opacity:0;stroke-dashoffset:100;}32.00%{opacity:0.95;stroke-dashoffset:100;}51.5%{opacity:0.95;stroke-dashoffset:-140;}53%,100%{opacity:0;stroke-dashoffset:-140;}}
+    .cw-2{stroke-dasharray:100;animation:kf_cw_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_cw_2{0%,29.40%{stroke-dashoffset:100;opacity:0;}29.65%{opacity:1;}31.70%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.ccard-2{opacity:0;animation:kf_ccard_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_ccard_2{0%,30.30%{opacity:0;transform:translateX(16px) scale(0.92);}32.20%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.cpulse-2{stroke-dasharray:16 84;opacity:0;animation:kf_cpulse_2 18s linear infinite;}@keyframes kf_cpulse_2{0%,32.10%{opacity:0;stroke-dashoffset:100;}32.90%{opacity:0.95;stroke-dashoffset:100;}51.5%{opacity:0.95;stroke-dashoffset:-140;}53%,100%{opacity:0;stroke-dashoffset:-140;}}
+    .cw-3{stroke-dasharray:100;animation:kf_cw_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_cw_3{0%,30.30%{stroke-dashoffset:100;opacity:0;}30.55%{opacity:1;}32.60%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.ccard-3{opacity:0;animation:kf_ccard_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_ccard_3{0%,31.20%{opacity:0;transform:translateX(16px) scale(0.92);}33.10%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.cpulse-3{stroke-dasharray:16 84;opacity:0;animation:kf_cpulse_3 18s linear infinite;}@keyframes kf_cpulse_3{0%,33.00%{opacity:0;stroke-dashoffset:100;}33.80%{opacity:0.95;stroke-dashoffset:100;}51.5%{opacity:0.95;stroke-dashoffset:-140;}53%,100%{opacity:0;stroke-dashoffset:-140;}}
+    .rw-0{stroke-dasharray:100;animation:kf_rw_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_rw_0{0%,29.20%{stroke-dashoffset:100;opacity:0;}29.45%{opacity:1;}31.50%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.rcard-0{opacity:0;animation:kf_rcard_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_rcard_0{0%,30.10%{opacity:0;transform:translateX(-16px) scale(0.92);}32.00%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.rpulse-0{stroke-dasharray:16 84;opacity:0;animation:kf_rpulse_0 18s linear infinite;}@keyframes kf_rpulse_0{0%,31.90%{opacity:0;stroke-dashoffset:100;}32.70%{opacity:0.9;stroke-dashoffset:100;}52%{opacity:0.9;stroke-dashoffset:-140;}53.5%,100%{opacity:0;stroke-dashoffset:-140;}}
+    .rw-1{stroke-dasharray:100;animation:kf_rw_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_rw_1{0%,30.35%{stroke-dashoffset:100;opacity:0;}30.60%{opacity:1;}32.65%,98%{stroke-dashoffset:0;opacity:1;}100%{stroke-dashoffset:100;opacity:0;}}.rcard-1{opacity:0;animation:kf_rcard_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_rcard_1{0%,31.25%{opacity:0;transform:translateX(-16px) scale(0.92);}33.15%,98%{opacity:1;transform:translateX(0) scale(1);}100%{opacity:0;}}.rpulse-1{stroke-dasharray:16 84;opacity:0;animation:kf_rpulse_1 18s linear infinite;}@keyframes kf_rpulse_1{0%,33.05%{opacity:0;stroke-dashoffset:100;}33.85%{opacity:0.9;stroke-dashoffset:100;}52%{opacity:0.9;stroke-dashoffset:-140;}53.5%,100%{opacity:0;stroke-dashoffset:-140;}}
+
+    .bowtie-labels { opacity: 0; animation: kf_blab 18s ease-out infinite; }
+    @keyframes kf_blab {
+      0%, 29.0% { opacity: 0; }
+      31.5%, 98% { opacity: 1; }
       100% { opacity: 0; }
     }
+    .s2-glow { animation: kf_s2g 18s ease-in-out infinite; }
+    @keyframes kf_s2g {
+      0%, 26% { opacity: 0; }
+      30%, 51.5% { opacity: 0.9; }
+      54.5%, 100% { opacity: 0; }
+    }
+    .mem-card { opacity: 0; animation: kf_mem 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_mem {
+      0%, 32.0% { opacity: 0; transform: translateY(-12px) scale(0.94); }
+      35.2%, 98% { opacity: 1; transform: translateY(0) scale(1); }
+      100% { opacity: 0; }
+    }
+    .s2-hint-card { opacity: 0; animation: kf_s2h 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_s2h {
+      0%, 34.0% { opacity: 0; transform: translateY(14px); }
+      37.0%, 50.8% { opacity: 1; transform: translateY(0); }
+      52.6%, 100% { opacity: 0; transform: translateY(10px); }
+    }
 
-    @keyframes pill1 {
-      0%, 22% { stroke: #f85149; fill: #281418; }
-      25%, 97% { stroke: #30363d; fill: #21262d; }
-      100% { stroke: #f85149; fill: #281418; }
+    /* === STEP 3 IN-PLACE PATCH + PYTEST WAVE === */
+    .s3-ok { opacity: 0; animation: kf_s3ok 18s ease-out infinite; }
+    @keyframes kf_s3ok {
+      0%, 52.8% { opacity: 0; }
+      55.6%, 98% { opacity: 1; }
+      100% { opacity: 0; }
     }
-    @keyframes pill2 {
-      0%, 22% { stroke: #30363d; fill: #21262d; }
-      25%, 47% { stroke: #3fb950; fill: #12261e; }
-      50%, 100% { stroke: #30363d; fill: #21262d; }
+    .s3-ok-pop { opacity: 0; animation: kf_s3pop 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_s3pop {
+      0%, 52.8% { opacity: 0; transform: scale(0.95); }
+      54.8% { opacity: 1; transform: scale(1.03); }
+      57.0%, 98% { opacity: 1; transform: scale(1.0); }
+      100% { opacity: 0; }
     }
-    @keyframes pill3 {
-      0%, 47% { stroke: #30363d; fill: #21262d; }
-      50%, 72% { stroke: #d29922; fill: #261d10; }
-      75%, 100% { stroke: #30363d; fill: #21262d; }
+    .s3-shockwave { opacity: 0; animation: kf_shock 18s cubic-bezier(0.16,1,0.3,1) infinite; }
+    @keyframes kf_shock {
+      0%, 52.8% { opacity: 0; transform: scale(0.6); }
+      53.8% { opacity: 0.85; transform: scale(0.85); }
+      60.5%, 100% { opacity: 0; transform: scale(2.4); }
     }
-    @keyframes pill4 {
-      0%, 72% { stroke: #30363d; fill: #21262d; }
-      75%, 97% { stroke: #3fb950; fill: #12261e; }
-      100% { stroke: #30363d; fill: #21262d; }
+    .s3-pulse { stroke-dasharray: 20 80; opacity: 0; animation: kf_s3p 18s linear infinite; }
+    @keyframes kf_s3p {
+      0%, 53.8% { opacity: 0; stroke-dashoffset: 100; }
+      55.0% { opacity: 1; stroke-dashoffset: 100; }
+      74.5% { opacity: 1; stroke-dashoffset: -140; }
+      76%, 100% { opacity: 0; }
     }
-    @keyframes progress {
-      0% { width: 0px; }
-      100% { width: 960px; }
+    .s3-patch-card { opacity: 0; animation: kf_s3pc 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_s3pc {
+      0%, 54.0% { opacity: 0; transform: translateY(20px) scale(0.96); }
+      57.4%, 74.8% { opacity: 1; transform: translateY(0) scale(1); }
+      77.5%, 100% { opacity: 0; transform: translateY(10px) scale(0.96); }
     }
-  </style>
 
-  <!-- Outer Window -->
-  <rect x="0.5" y="0.5" width="959" height="539" rx="12" fill="#0d1117" stroke="#30363d"/>
+    /* === STEP 4 FINAL SUMMARY & 3-PART ROLE BREAKDOWN === */
+    .s4-overlay { opacity: 0; animation: kf_s4ov 18s cubic-bezier(0.22,1,0.36,1) infinite; }
+    @keyframes kf_s4ov {
+      0%, 75.8% { opacity: 0; transform: translateY(18px) scale(0.96); }
+      79.2%, 96.5% { opacity: 1; transform: translateY(0) scale(1); }
+      99.5%, 100% { opacity: 0; transform: translateY(-8px) scale(0.97); }
+    }
 
-  <!-- Top HUD -->
-  <path d="M 1 12 Q 1 1 12 1 L 948 1 Q 959 1 959 12 L 959 44 L 1 44 Z" fill="#161b22"/>
-  <line x1="0" y1="44" x2="960" y2="44" stroke="#30363d"/>
-  <rect class="bar" x="0" y="43" height="2" fill="#58a6ff"/>
+    /* === LIVE ARCHITECTURE ROUTER HIGHLIGHTS (RIGHT PANEL TOP) === */
+    .rt-cm-chip { animation: kf_rtcm 18s ease-in-out infinite; }
+    @keyframes kf_rtcm {
+      0%, 9.5%     { fill: #121720; stroke: #30363d; }
+      11.0%, 25.5% { fill: #102a3c; stroke: #38bdf8; }
+      26.5%, 51.5% { fill: #281f0f; stroke: #f2cc60; }
+      53.0%, 75.5% { fill: #11161e; stroke: #262c36; }
+      77.0%, 96.5% { fill: #102438; stroke: #58a6ff; }
+      100%         { fill: #121720; stroke: #30363d; }
+    }
+    .rt-py-chip { animation: kf_rtpy 18s ease-in-out infinite; }
+    @keyframes kf_rtpy {
+      0%, 51.8%    { fill: #11161e; stroke: #262c36; }
+      53.2%, 75.5% { fill: #0f2b1e; stroke: #56d364; }
+      77.0%, 96.5% { fill: #0f2419; stroke: #3fb950; }
+      100%         { fill: #11161e; stroke: #262c36; }
+    }
+    .rt-pulse-cm { stroke-dasharray: 24 76; opacity: 0; animation: kf_rpcm 18s linear infinite; }
+    @keyframes kf_rpcm {
+      0%, 10.0% { opacity: 0; stroke-dashoffset: 100; }
+      11.0%     { opacity: 1; stroke-dashoffset: 100; }
+      51.5%     { opacity: 1; stroke-dashoffset: -300; }
+      52.5%, 100% { opacity: 0; stroke-dashoffset: -300; }
+    }
+    .rt-pulse-py { stroke-dasharray: 24 76; opacity: 0; animation: kf_rppy 18s linear infinite; }
+    @keyframes kf_rppy {
+      0%, 52.0% { opacity: 0; stroke-dashoffset: 100; }
+      53.2%     { opacity: 1; stroke-dashoffset: 100; }
+      75.5%     { opacity: 1; stroke-dashoffset: -160; }
+      76.8%, 100% { opacity: 0; stroke-dashoffset: -160; }
+    }
+
+    /* === TOP STEPPER SLIDING GLASS PILL === */
+    .step-slider { animation: kf_slider 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes kf_slider {
+      0%, 24.5%    { transform: translateX(0px);   fill: #102838; stroke: #38bdf8; }
+      26.8%, 50.5% { transform: translateX(132px); fill: #281e0f; stroke: #d29922; }
+      52.8%, 74.5% { transform: translateX(264px); fill: #0f2b1e; stroke: #3fb950; }
+      76.8%, 96.8% { transform: translateX(396px); fill: #0f2f21; stroke: #56d364; }
+      100%         { transform: translateX(0px);   fill: #102838; stroke: #38bdf8; }
+    }
+
+    /* === TOP PROGRESS BAR === */
+    .prog-bar { animation: kf_prog 18s linear infinite; }
+    @keyframes kf_prog {
+      0%    { transform: scaleX(0);    fill: #f85149; }
+      10%   { transform: scaleX(0.10); fill: #f85149; }
+      12%   { transform: scaleX(0.12); fill: #38bdf8; }
+      26%   { transform: scaleX(0.26); fill: #3fb950; }
+      28%   { transform: scaleX(0.28); fill: #d29922; }
+      52%   { transform: scaleX(0.52); fill: #d29922; }
+      54%   { transform: scaleX(0.54); fill: #56d364; }
+      100%  { transform: scaleX(1.0);  fill: #56d364; }
+    }
+
+    /* === NON-OVERLAPPING STAGE TRANSITIONS (ZERO GHOST TEXT OVERLAP!) === */
+    .st1 { animation: kf_st1 18s ease-out infinite; }
+    .st2 { opacity: 0; animation: kf_st2 18s ease-out infinite; }
+    .st3 { opacity: 0; animation: kf_st3 18s ease-out infinite; }
+    .st4 { opacity: 0; animation: kf_st4 18s ease-out infinite; }
+    @keyframes kf_st1 {
+      0%, 24.6% { opacity: 1; }
+      25.6%, 98.4% { opacity: 0; }
+      100% { opacity: 1; }
+    }
+    @keyframes kf_st2 {
+      0%, 25.8% { opacity: 0; }
+      26.8%, 50.6% { opacity: 1; }
+      51.6%, 100% { opacity: 0; }
+    }
+    @keyframes kf_st3 {
+      0%, 51.8% { opacity: 0; }
+      52.8%, 74.6% { opacity: 1; }
+      75.6%, 100% { opacity: 0; }
+    }
+    @keyframes kf_st4 {
+      0%, 75.8% { opacity: 0; }
+      76.8%, 97.2% { opacity: 1; }
+      98.2%, 100% { opacity: 0; }
+    }
+
+    /* === LIVE ANIMATED TELEMETRY METERS === */
+    .quota-fill { animation: kf_quota 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes kf_quota {
+      0%     { transform: scaleX(0.20); fill: #f85149; }
+      7.5%   { transform: scaleX(0.92); fill: #f85149; }
+      11.0%  { transform: scaleX(0.92); fill: #f85149; }
+      15.5%  { transform: scaleX(0.22); fill: #38bdf8; }
+      26.0%  { transform: scaleX(0.22); fill: #38bdf8; }
+      31.5%  { transform: scaleX(0.40); fill: #d29922; }
+      51.5%  { transform: scaleX(0.40); fill: #d29922; }
+      56.5%  { transform: scaleX(0.53); fill: #3fb950; }
+      96.5%  { transform: scaleX(0.53); fill: #3fb950; }
+      100%   { transform: scaleX(0.20); fill: #f85149; }
+    }
+    .cap-fill { animation: kf_cap 18s cubic-bezier(0.22, 1, 0.36, 1) infinite; }
+    @keyframes kf_cap {
+      0%     { transform: scaleX(0.35); fill: #f85149; }
+      7.5%   { transform: scaleX(1.00); fill: #f85149; }
+      11.0%  { transform: scaleX(1.00); fill: #f85149; }
+      15.5%  { transform: scaleX(0.97); fill: #38bdf8; }
+      26.0%  { transform: scaleX(0.97); fill: #38bdf8; }
+      31.5%  { transform: scaleX(0.36); fill: #d29922; }
+      51.5%  { transform: scaleX(0.36); fill: #d29922; }
+      56.5%  { transform: scaleX(0.21); fill: #3fb950; }
+      96.5%  { transform: scaleX(0.21); fill: #3fb950; }
+      100%   { transform: scaleX(0.35); fill: #f85149; }
+    }
+
+    /* === STAGGERED STREAMING CODE LINES === */
+    .c1-0{opacity:0;animation:kf_c1_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_0{0%,10.60%{opacity:0;transform:translateY(5px);}11.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c1-1{opacity:0;animation:kf_c1_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_1{0%,11.60%{opacity:0;transform:translateY(5px);}12.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c1-2{opacity:0;animation:kf_c1_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_2{0%,12.60%{opacity:0;transform:translateY(5px);}13.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c1-3{opacity:0;animation:kf_c1_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_3{0%,13.60%{opacity:0;transform:translateY(5px);}14.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c1-4{opacity:0;animation:kf_c1_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_4{0%,14.60%{opacity:0;transform:translateY(5px);}15.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c1-5{opacity:0;animation:kf_c1_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c1_5{0%,15.60%{opacity:0;transform:translateY(5px);}16.70%,25.40%{opacity:1;transform:translateY(0);}26.20%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-0{opacity:0;animation:kf_c2_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_0{0%,26.40%{opacity:0;transform:translateY(5px);}27.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-1{opacity:0;animation:kf_c2_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_1{0%,27.40%{opacity:0;transform:translateY(5px);}28.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-2{opacity:0;animation:kf_c2_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_2{0%,28.40%{opacity:0;transform:translateY(5px);}29.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-3{opacity:0;animation:kf_c2_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_3{0%,29.40%{opacity:0;transform:translateY(5px);}30.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-4{opacity:0;animation:kf_c2_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_4{0%,30.40%{opacity:0;transform:translateY(5px);}31.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c2-5{opacity:0;animation:kf_c2_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c2_5{0%,31.40%{opacity:0;transform:translateY(5px);}32.50%,51.00%{opacity:1;transform:translateY(0);}51.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-0{opacity:0;animation:kf_c3_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_0{0%,52.00%{opacity:0;transform:translateY(5px);}53.10%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-1{opacity:0;animation:kf_c3_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_1{0%,52.95%{opacity:0;transform:translateY(5px);}54.05%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-2{opacity:0;animation:kf_c3_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_2{0%,53.90%{opacity:0;transform:translateY(5px);}55.00%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-3{opacity:0;animation:kf_c3_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_3{0%,54.85%{opacity:0;transform:translateY(5px);}55.95%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-4{opacity:0;animation:kf_c3_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_4{0%,55.80%{opacity:0;transform:translateY(5px);}56.90%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c3-5{opacity:0;animation:kf_c3_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c3_5{0%,56.75%{opacity:0;transform:translateY(5px);}57.85%,75.00%{opacity:1;transform:translateY(0);}75.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-0{opacity:0;animation:kf_c4_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_0{0%,76.20%{opacity:0;transform:translateY(5px);}77.30%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-1{opacity:0;animation:kf_c4_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_1{0%,77.10%{opacity:0;transform:translateY(5px);}78.20%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-2{opacity:0;animation:kf_c4_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_2{0%,78.00%{opacity:0;transform:translateY(5px);}79.10%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-3{opacity:0;animation:kf_c4_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_3{0%,78.90%{opacity:0;transform:translateY(5px);}80.00%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-4{opacity:0;animation:kf_c4_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_4{0%,79.80%{opacity:0;transform:translateY(5px);}80.90%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c4-5{opacity:0;animation:kf_c4_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c4_5{0%,80.70%{opacity:0;transform:translateY(5px);}81.80%,96.90%{opacity:1;transform:translateY(0);}98.40%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-0{opacity:0;animation:kf_c0_0 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_0{0%,0.30%{opacity:0;transform:translateY(5px);}1.30%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-1{opacity:0;animation:kf_c0_1 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_1{0%,1.25%{opacity:0;transform:translateY(5px);}2.25%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-2{opacity:0;animation:kf_c0_2 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_2{0%,2.20%{opacity:0;transform:translateY(5px);}3.20%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-3{opacity:0;animation:kf_c0_3 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_3{0%,3.15%{opacity:0;transform:translateY(5px);}4.15%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-4{opacity:0;animation:kf_c0_4 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_4{0%,4.10%{opacity:0;transform:translateY(5px);}5.10%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+    .c0-5{opacity:0;animation:kf_c0_5 18s cubic-bezier(0.22,1,0.36,1) infinite;}@keyframes kf_c0_5{0%,5.05%{opacity:0;transform:translateY(5px);}6.05%,10.00%{opacity:1;transform:translateY(0);}10.80%,100%{opacity:0;transform:translateY(-3px);}}
+  ]]></style>
+
+  <!-- Outer IDE Window Shell -->
+  <rect x="0.5" y="0.5" width="959" height="599" rx="12" fill="url(#bg-win)" stroke="#30363d"/>
+
+  <!-- Top Chrome Bar -->
+  <path d="M 1 12 Q 1 1 12 1 L 948 1 Q 959 1 959 12 L 959 44 L 1 44 Z" fill="#131820"/>
+  <line x1="0" y1="44" x2="960" y2="44" stroke="#262c36"/>
+  <g transform="translate(0, 42.5)">
+    <rect class="prog-bar" x="0" y="0" width="960" height="2.2" fill="#58a6ff"/>
+  </g>
+
   <circle cx="22" cy="22" r="5.5" fill="#ff5f56"/>
   <circle cx="40" cy="22" r="5.5" fill="#ffbd2e"/>
   <circle cx="58" cy="22" r="5.5" fill="#27c93f"/>
-  <text x="78" y="26" class="mono" font-size="12.5" fill="#e6edf3" font-weight="700" text-anchor="start">CodeModeAgy v1.1.2 · MemIR Call-Tree</text>
+  <text x="78" y="26" class="sans" font-size="13.5" fill="#f0f6fc" font-weight="700" text-anchor="start">CodeModeAgy</text>
+  <rect x="181" y="12" width="48" height="20" rx="10" fill="#1c2430" stroke="#30363d" stroke-width="1.0"/>
+  <text x="205" y="25.5" class="mono" font-size="9.6" fill="#79c0ff" font-weight="600" text-anchor="middle">v1.1.2</text>
+  <text x="240" y="26" class="sans" font-size="11.3" fill="#8b949e" font-weight="500" text-anchor="start">How AI Works With It</text>
 
-  <!-- 4 Stage Pills -->
-  <rect class="p1" x="418" y="10" width="122" height="24" rx="12" stroke-width="1.3"/>
-  <text x="479" y="26" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="middle">1. Raw 306F</text>
-  <rect class="p2" x="548" y="10" width="124" height="24" rx="12" stroke-width="1.3"/>
-  <text x="610" y="26" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="middle">2. LOD 0 Map</text>
-  <rect class="p3" x="680" y="10" width="130" height="24" rx="12" stroke-width="1.3"/>
-  <text x="745" y="26" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="middle">3. 1-Hop Callers</text>
-  <rect class="p4" x="818" y="10" width="128" height="24" rx="12" stroke-width="1.3"/>
-  <text x="882" y="26" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="middle">4. Handoff+Edit</text>
+  <!-- 4-Step Segmented Stepper with Sliding Glass Indicator -->
+  <rect x="416" y="8" width="528" height="28" rx="14" fill="#0c1017" stroke="#262c36" stroke-width="1.1"/>
+  <rect class="step-slider" x="418" y="10" width="128" height="24" rx="12" fill="#102838" stroke="#38bdf8" stroke-width="1.3"/>
+  <text x="482" y="25.5" class="sans" font-size="10.6" fill="#f0f6fc" font-weight="600" text-anchor="middle">1. Map Repo</text>
+  <text x="614" y="25.5" class="sans" font-size="10.6" fill="#f0f6fc" font-weight="600" text-anchor="middle">2. Trace Callers</text>
+  <text x="746" y="25.5" class="sans" font-size="10.6" fill="#f0f6fc" font-weight="600" text-anchor="middle">3. Patch &amp; Test</text>
+  <text x="878" y="25.5" class="sans" font-size="10.6" fill="#f0f6fc" font-weight="600" text-anchor="middle">4. AI Reply</text>
 
-  <!-- Left & Right Static Frames -->
-  <rect x="16" y="56" width="536" height="434" rx="8" fill="#0f141c" stroke="#21262d" stroke-width="1.2"/>
-  <line x1="16" y1="88" x2="552" y2="88" stroke="#21262d"/>
-  <text x="30" y="77" class="mono" font-size="11" fill="#8b949e" font-weight="700" text-anchor="start">MEMIR CALL-TREE &amp; PRUNING TOPOLOGY</text>
+  <!-- ================================================================== -->
+  <!-- PERSISTENT USER PROMPT BAR (y=52..94) — THE STARTING TRIGGER       -->
+  <!-- ================================================================== -->
+  <rect x="16" y="52" width="928" height="42" rx="9" fill="#111722" stroke="#2d3848" stroke-width="1.2"/>
+  <rect x="26" y="62" width="68" height="22" rx="6" fill="#162944" stroke="#388bfd" stroke-width="1.0"/>
+  <text x="60" y="76.5" class="sans" font-size="9.5" fill="#79c0ff" font-weight="800" text-anchor="middle">PROMPT</text>
+  <text x="104" y="77" class="sans" font-size="12.0" fill="#f0f6fc" font-weight="600" text-anchor="start">&quot;Fix the boss crit shield overflow bug in ApplyDamage and verify all callers pass tests.&quot;</text>
 
-  <rect x="564" y="56" width="380" height="434" rx="8" fill="#090c10" stroke="#21262d" stroke-width="1.2"/>
-  <line x1="564" y1="88" x2="944" y2="88" stroke="#21262d"/>
-  <text x="580" y="77" class="mono" font-size="11" fill="#8b949e" font-weight="700" text-anchor="start">AGENT MCP PAYLOAD (&lt;= 8.8 KB CAP)</text>
-
-  <!-- Stage 1 -->
-  <g class="s1">
-    <rect x="28" y="218" width="114" height="40" rx="6" fill="#161b22" stroke="#8b949e" stroke-width="1.2"/><text x="85" y="242" class="mono" font-size="12" fill="#e6edf3" font-weight="700" text-anchor="middle">repo/ (306F)</text><path d="M 142 238 C 160.0 238, 160.0 117, 178 117" fill="none" stroke="#6e3630" stroke-width="1.3"/><rect x="178" y="102" width="186" height="30" rx="5" fill="#1c191e" stroke="#6e3630" stroke-width="1.2"/><text x="188" y="121" class="mono" font-size="10.8" fill="#f85149" font-weight="400" text-anchor="start">assets/ui_icons/ (94F)</text><path d="M 142 238 C 160.0 238, 160.0 159, 178 159" fill="none" stroke="#6e3630" stroke-width="1.3"/><rect x="178" y="144" width="186" height="30" rx="5" fill="#1c191e" stroke="#6e3630" stroke-width="1.2"/><text x="188" y="163" class="mono" font-size="10.8" fill="#f85149" font-weight="400" text-anchor="start">vendor/packages/ (112F)</text><path d="M 142 238 C 160.0 238, 160.0 201, 178 201" fill="none" stroke="#6e3630" stroke-width="1.3"/><rect x="178" y="186" width="186" height="30" rx="5" fill="#1c191e" stroke="#6e3630" stroke-width="1.2"/><text x="188" y="205" class="mono" font-size="10.8" fill="#f85149" font-weight="400" text-anchor="start">maps/lobby_props/ (68F)</text><path d="M 142 238 C 160.0 238, 160.0 243, 178 243" fill="none" stroke="#388bfd" stroke-width="1.3"/><rect x="178" y="228" width="186" height="30" rx="5" fill="#16202a" stroke="#388bfd" stroke-width="1.2"/><text x="188" y="247" class="mono" font-size="10.8" fill="#79c0ff" font-weight="400" text-anchor="start">src/combat/ (14F) [target]</text><path d="M 142 238 C 160.0 238, 160.0 285, 178 285" fill="none" stroke="#30363d" stroke-width="1.3"/><rect x="178" y="270" width="186" height="30" rx="5" fill="#161b22" stroke="#30363d" stroke-width="1.2"/><text x="188" y="289" class="mono" font-size="10.8" fill="#8b949e" font-weight="400" text-anchor="start">config/locale/ (10F)</text><path d="M 142 238 C 160.0 238, 160.0 327, 178 327" fill="none" stroke="#30363d" stroke-width="1.3"/><rect x="178" y="312" width="186" height="30" rx="5" fill="#161b22" stroke="#30363d" stroke-width="1.2"/><text x="188" y="331" class="mono" font-size="10.8" fill="#8b949e" font-weight="400" text-anchor="start">scripts/build_ci/ (5F)</text><path d="M 142 238 C 160.0 238, 160.0 369, 178 369" fill="none" stroke="#6e3630" stroke-width="1.3"/><rect x="178" y="354" width="186" height="30" rx="5" fill="#1c191e" stroke="#6e3630" stroke-width="1.2"/><text x="188" y="373" class="mono" font-size="10.8" fill="#f85149" font-weight="400" text-anchor="start">package-lock &amp; .lock (3F)</text><path d="M 364 243 C 378.0 243, 378.0 211, 392 211" fill="none" stroke="#30363d" stroke-width="1.2" stroke-dasharray="3,3"/><rect x="392" y="198" width="146" height="26" rx="4" fill="#121720" stroke="#30363d" stroke-width="1.2"/><text x="400" y="215" class="mono" font-size="10.3" fill="#8b949e" font-weight="400" text-anchor="start">CombatService.luau ?</text><path d="M 364 243 C 378.0 243, 378.0 245, 392 245" fill="none" stroke="#30363d" stroke-width="1.2" stroke-dasharray="3,3"/><rect x="392" y="232" width="146" height="26" rx="4" fill="#121720" stroke="#30363d" stroke-width="1.2"/><text x="400" y="249" class="mono" font-size="10.3" fill="#8b949e" font-weight="400" text-anchor="start">BuffManager.luau ?</text><path d="M 364 243 C 378.0 243, 378.0 279, 392 279" fill="none" stroke="#30363d" stroke-width="1.2" stroke-dasharray="3,3"/><rect x="392" y="266" width="146" height="26" rx="4" fill="#121720" stroke="#30363d" stroke-width="1.2"/><text x="400" y="283" class="mono" font-size="10.3" fill="#8b949e" font-weight="400" text-anchor="start">+12 unindexed files...</text><rect x="28" y="442" width="512" height="36" rx="6" fill="#281418" stroke="#f85149" stroke-width="1.2"/><text x="42" y="464" class="mono" font-size="11.5" fill="#ffa198" font-weight="600" text-anchor="start">RAW REPO: 306 files (10.77 MB) · Noise buries hot symbols</text>
-    <text x="580" y="118" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"># Without MemIR (Baseline Agent):</text>
-    <text x="580" y="140" class="mono" font-size="11.3" fill="#ffa198" font-weight="600" text-anchor="start">$ grep &quot;ApplyDamage&quot; -&gt; 48 noisy hits</text>
-    <text x="580" y="162" class="mono" font-size="11.3" fill="#c9d1d9" font-weight="400" text-anchor="start">$ read_file CombatService (184L)</text>
-    <text x="580" y="184" class="mono" font-size="11.3" fill="#ffa198" font-weight="400" text-anchor="start">$ grep &quot;CalcMitigation&quot; -&gt; 19 hits</text>
-    <text x="580" y="206" class="mono" font-size="11.3" fill="#c9d1d9" font-weight="400" text-anchor="start">$ read_file WaveRunner (320L)</text>
-    <text x="580" y="228" class="mono" font-size="11.3" fill="#c9d1d9" font-weight="400" text-anchor="start">$ read_file BossAI (410L)</text>
-    <text x="580" y="250" class="mono" font-size="11.3" fill="#c9d1d9" font-weight="400" text-anchor="start">$ read_file TrapSystem (195L)</text>
-    <text x="580" y="272" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start">...</text>
-    <text x="580" y="294" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"># Serial tool round-trips pile up:</text>
-    <text x="580" y="316" class="mono" font-size="11.3" fill="#f85149" font-weight="700" text-anchor="start">  9 work calls · 7 LLM turns</text>
-    <text x="580" y="338" class="mono" font-size="11.3" fill="#f85149" font-weight="700" text-anchor="start">  74,184 billable quota tokens</text>
-    <rect x="576" y="442" width="356" height="36" rx="6" fill="#281418" stroke="#f85149" stroke-width="1.2"/>
-    <text x="590" y="464" class="mono" font-size="11.2" fill="#ffa198" font-weight="600" text-anchor="start">Baseline: 9 calls · 74.2k billable tok</text>
+  <!-- Live AI Current Action Badge on Right of Prompt Bar -->
+  <g class="st1">
+    <rect x="742" y="61" width="192" height="24" rx="12" fill="#102838" stroke="#38bdf8" stroke-width="1.1"/>
+    <circle cx="757" cy="73" r="3.5" fill="#38bdf8"/>
+    <text x="768" y="77" class="sans" font-size="10.3" fill="#79c0ff" font-weight="700" text-anchor="start">AI -&gt; cm_read (Map Repo)</text>
+  </g>
+  <g class="st2">
+    <rect x="742" y="61" width="192" height="24" rx="12" fill="#261d0e" stroke="#d29922" stroke-width="1.1"/>
+    <circle cx="757" cy="73" r="3.5" fill="#f2cc60"/>
+    <text x="768" y="77" class="sans" font-size="10.3" fill="#f2cc60" font-weight="700" text-anchor="start">AI -&gt; cm_read (Callers)</text>
+  </g>
+  <g class="st3">
+    <rect x="742" y="61" width="192" height="24" rx="12" fill="#0f2b1e" stroke="#3fb950" stroke-width="1.1"/>
+    <circle cx="757" cy="73" r="3.5" fill="#56d364"/>
+    <text x="768" y="77" class="sans" font-size="10.3" fill="#7ee787" font-weight="700" text-anchor="start">AI -&gt; py_exec (Edit+Test)</text>
+  </g>
+  <g class="st4">
+    <rect x="742" y="61" width="192" height="24" rx="12" fill="#103020" stroke="#56d364" stroke-width="1.2"/>
+    <circle cx="757" cy="73" r="3.5" fill="#56d364"/>
+    <text x="768" y="77" class="sans" font-size="10.3" fill="#7ee787" font-weight="700" text-anchor="start">AI -&gt; Done in 2 tool calls!</text>
   </g>
 
-  <!-- Stage 2 -->
-  <g class="s2">
-    <rect x="28" y="224" width="114" height="40" rx="6" fill="#12261e" stroke="#2ea043" stroke-width="1.2"/><text x="85" y="248" class="mono" font-size="11.8" fill="#7ee787" font-weight="700" text-anchor="middle">repo/ (LOD 0)</text><path d="M 142 244 C 159.0 244, 159.0 134, 176 134" fill="none" stroke="#30363d" stroke-width="1.5" stroke-dasharray="4,3"/><rect x="176" y="116" width="360" height="36" rx="6" fill="#141820" stroke="#30363d" stroke-width="1.2" stroke-dasharray="4,3"/><text x="190" y="138" class="mono" font-size="11" fill="#8b949e" font-weight="400" text-anchor="start">[+] 292 low-degree &amp; lock files folded (0 spills)</text><path d="M 142 244 C 159.0 244, 159.0 244, 176 244" fill="none" stroke="#2ea043" stroke-width="2.0"/><rect x="176" y="224" width="126" height="40" rx="6" fill="#12261e" stroke="#2ea043" stroke-width="1.2"/><text x="239" y="248" class="mono" font-size="11.8" fill="#7ee787" font-weight="700" text-anchor="middle">src/combat/</text><path d="M 302 244 C 319.0 244, 319.0 196, 336 196" fill="none" stroke="#3fb950" stroke-width="2.0"/><rect x="336" y="170" width="202" height="52" rx="6" fill="#132a20" stroke="#3fb950" stroke-width="1.8"/><text x="348" y="192" class="mono" font-size="11" fill="#7ee787" font-weight="700" text-anchor="start">* CombatService:ApplyDamage</text><text x="348" y="211" class="mono" font-size="10.2" fill="#a5d6ff" font-weight="400" text-anchor="start">L42-88 · hot score: 10 (4in/2out)</text><path d="M 302 244 C 319.0 244, 319.0 260, 336 260" fill="none" stroke="#2ea043" stroke-width="1.6"/><rect x="336" y="236" width="202" height="48" rx="6" fill="#12211c" stroke="#2ea043" stroke-width="1.2"/><text x="348" y="257" class="mono" font-size="11" fill="#7ee787" font-weight="600" text-anchor="start">* BuffManager:CalcMitigation</text><text x="348" y="274" class="mono" font-size="10.2" fill="#8b949e" font-weight="400" text-anchor="start">L19-54 · hot score: 7 (3in/1out)</text><path d="M 302 244 C 319.0 244, 319.0 320, 336 320" fill="none" stroke="#238636" stroke-width="1.3"/><rect x="336" y="298" width="202" height="44" rx="6" fill="#111b1a" stroke="#238636" stroke-width="1.2"/><text x="348" y="318" class="mono" font-size="11" fill="#c9d1d9" font-weight="600" text-anchor="start">• ShieldState:Absorb</text><text x="348" y="334" class="mono" font-size="10.2" fill="#8b949e" font-weight="400" text-anchor="start">L12-39 · hot score: 4 (2in/0out)</text><path d="M 142 244 C 159.0 244, 159.0 384, 176 384" fill="none" stroke="#30363d" stroke-width="1.5" stroke-dasharray="4,3"/><rect x="176" y="366" width="360" height="34" rx="6" fill="#141820" stroke="#30363d" stroke-width="1.2" stroke-dasharray="4,3"/><text x="190" y="387" class="mono" font-size="10.8" fill="#8b949e" font-weight="400" text-anchor="start">[+] src/ai, src/world headers indexed with line counts</text><rect x="28" y="442" width="512" height="36" rx="6" fill="#12261e" stroke="#2ea043" stroke-width="1.2"/><text x="42" y="464" class="mono" font-size="11.5" fill="#7ee787" font-weight="700" text-anchor="start">LOD 0 PRUNED: 10.77 MB -&gt; 8.59 KB (1,283.7x) in 141.5 ms</text>
-    <text x="580" y="118" class="mono" font-size="11.3" fill="#79c0ff" font-weight="700" text-anchor="start">$ cm_read(op=&quot;map&quot;, cwd=&quot;/repo&quot;)</text>
-    <text x="580" y="140" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"># readOnlyHint: true · 0 exec · 141ms</text>
-    <text x="580" y="162" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"></text>
-    <text x="580" y="184" class="mono" font-size="11.3" fill="#d2a8ff" font-weight="600" text-anchor="start">@proj game | 306F 5619sym | 8.59KB</text>
-    <text x="580" y="206" class="mono" font-size="11.3" fill="#7ee787" font-weight="700" text-anchor="start">F src/combat/CombatService.luau (184L)</text>
-    <text x="580" y="228" class="mono" font-size="11.3" fill="#e6edf3" font-weight="600" text-anchor="start">  fn ApplyDamage(t, raw) L42-88</text>
-    <text x="580" y="250" class="mono" font-size="11.3" fill="#ffa657" font-weight="400" text-anchor="start">    &lt; 4 callers  &gt; CalcMitigation,Absorb</text>
-    <text x="580" y="272" class="mono" font-size="11.3" fill="#7ee787" font-weight="600" text-anchor="start">F src/combat/BuffManager.luau (112L)</text>
-    <text x="580" y="294" class="mono" font-size="11.3" fill="#e6edf3" font-weight="400" text-anchor="start">  fn CalcMitigation(arm, pen) L19-54</text>
-    <text x="580" y="316" class="mono" font-size="11.3" fill="#7ee787" font-weight="600" text-anchor="start">F src/combat/ShieldState.luau (76L)</text>
-    <text x="580" y="338" class="mono" font-size="11.3" fill="#e6edf3" font-weight="400" text-anchor="start">  fn Absorb(sh, dmg) L12-39</text>
-    <rect x="576" y="442" width="356" height="36" rx="6" fill="#12261e" stroke="#2ea043" stroke-width="1.2"/>
-    <text x="590" y="464" class="mono" font-size="11.2" fill="#7ee787" font-weight="600" text-anchor="start">cm_read: 1 call · 0 exec · Plan-safe</text>
+  <!-- ================================================================== -->
+  <!-- LEFT PANEL: VISUAL CODEBASE CANVAS (x=16..556, y=104..512)         -->
+  <!-- ================================================================== -->
+  <rect x="16" y="104" width="540" height="408" rx="9" fill="#0b0f15" stroke="#242b35" stroke-width="1.2"/>
+  <line x1="16" y1="132" x2="556" y2="132" stroke="#21262d"/>
+
+  <g class="st1">
+    <circle cx="30" cy="118" r="3.5" fill="#38bdf8"/>
+    <text x="42" y="122" class="sans" font-size="10.2" fill="#79c0ff" font-weight="700" text-anchor="start">CODEBASE VIEW  ·  MEMIR PRUNES 306 FILES -&gt; 8.59 KB</text>
+    <text x="542" y="122" class="mono" font-size="9.6" fill="#7ee787" font-weight="600" text-anchor="end">0 EXEC · 141ms</text>
+  </g>
+  <g class="st2">
+    <circle cx="30" cy="118" r="3.5" fill="#f2cc60"/>
+    <text x="42" y="122" class="sans" font-size="10.2" fill="#f2cc60" font-weight="700" text-anchor="start">ZOOMED 2.55×  ·  1-HOP CALL GRAPH + MEMIR MEMORY</text>
+    <text x="542" y="122" class="mono" font-size="9.6" fill="#d2a8ff" font-weight="600" text-anchor="end">4 CALLERS + RULES</text>
+  </g>
+  <g class="st3">
+    <circle cx="30" cy="118" r="3.5" fill="#56d364"/>
+    <text x="42" y="122" class="sans" font-size="10.2" fill="#56d364" font-weight="700" text-anchor="start">LIVE CODEBASE  ·  ATOMIC 2-FILE PATCH + PYTEST</text>
+    <text x="542" y="122" class="mono" font-size="9.6" fill="#7ee787" font-weight="600" text-anchor="end">26/26 PASS · 0.42s</text>
+  </g>
+  <g class="st4">
+    <circle cx="30" cy="118" r="3.5" fill="#56d364"/>
+    <text x="42" y="122" class="sans" font-size="10.2" fill="#7ee787" font-weight="700" text-anchor="start">VERIFIED RESULT  ·  WHAT EACH COMPONENT DID</text>
+    <text x="542" y="122" class="mono" font-size="9.6" fill="#56d364" font-weight="600" text-anchor="end">-68% CALLS · -42% TOK</text>
   </g>
 
-  <!-- Stage 3 -->
-  <g class="s3">
-    <path d="M 180 132 C 196.0 132, 196.0 212, 212 212" fill="none" stroke="#d29922" stroke-width="1.8"/><rect x="28" y="112" width="152" height="40" rx="6" fill="#1b1813" stroke="#d29922" stroke-width="1.2"/><text x="37" y="136" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- WaveRunner.luau:114</text><path d="M 180 190 C 196.0 190, 196.0 212, 212 212" fill="none" stroke="#d29922" stroke-width="1.8"/><rect x="28" y="170" width="152" height="40" rx="6" fill="#1b1813" stroke="#d29922" stroke-width="1.2"/><text x="37" y="194" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- BossAI.luau:209</text><path d="M 180 248 C 196.0 248, 196.0 212, 212 212" fill="none" stroke="#d29922" stroke-width="1.8"/><rect x="28" y="228" width="152" height="40" rx="6" fill="#1b1813" stroke="#d29922" stroke-width="1.2"/><text x="37" y="252" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TrapSystem.luau:77</text><path d="M 180 306 C 196.0 306, 196.0 212, 212 212" fill="none" stroke="#d29922" stroke-width="1.8"/><rect x="28" y="286" width="152" height="40" rx="6" fill="#1b1813" stroke="#d29922" stroke-width="1.2"/><text x="37" y="310" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TurretAI.luau:51</text><rect x="212" y="168" width="154" height="88" rx="8" fill="#241d12" stroke="#d29922" stroke-width="2.0"/><text x="289" y="194" class="mono" font-size="11.3" fill="#f2cc60" font-weight="700" text-anchor="middle">CombatService</text><text x="289" y="215" class="mono" font-size="12.5" fill="#ffffff" font-weight="700" text-anchor="middle">:ApplyDamage</text><text x="289" y="237" class="mono" font-size="10.2" fill="#8b949e" font-weight="400" text-anchor="middle">L42-88 (1-hop focus)</text><line x1="289" y1="256" x2="289" y2="278" stroke="#a371f7" stroke-width="1.5"/><rect x="196" y="278" width="186" height="56" rx="6" fill="#1c1626" stroke="#a371f7" stroke-width="1.2"/><text x="206" y="299" class="mono" font-size="10.5" fill="#d2a8ff" font-weight="600" text-anchor="start">!RULE clamp raw &gt;= 0</text><text x="206" y="319" class="mono" font-size="10.5" fill="#ffa198" font-weight="600" text-anchor="start">!BUG boss crit overflow</text><path d="M 366 212 C 382.0 212, 382.0 178, 398 178" fill="none" stroke="#388bfd" stroke-width="1.7"/><rect x="398" y="154" width="142" height="48" rx="6" fill="#121d2b" stroke="#388bfd" stroke-width="1.2"/><text x="408" y="174" class="mono" font-size="10.6" fill="#79c0ff" font-weight="600" text-anchor="start">BuffManager</text><text x="408" y="191" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="start">:CalcMitigation</text><path d="M 366 212 C 382.0 212, 382.0 250, 398 250" fill="none" stroke="#388bfd" stroke-width="1.7"/><rect x="398" y="226" width="142" height="48" rx="6" fill="#121d2b" stroke="#388bfd" stroke-width="1.2"/><text x="408" y="246" class="mono" font-size="10.6" fill="#79c0ff" font-weight="600" text-anchor="start">ShieldState</text><text x="408" y="263" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="start">:Absorb</text><rect x="28" y="442" width="512" height="36" rx="6" fill="#261d10" stroke="#d29922" stroke-width="1.2"/><text x="42" y="464" class="mono" font-size="11.4" fill="#f2cc60" font-weight="700" text-anchor="start">LOD 1 BOWTIE: 4 exact callers + !RULE isolated (-42.1% quota)</text>
-    <text x="580" y="118" class="mono" font-size="11.3" fill="#79c0ff" font-weight="700" text-anchor="start">$ cm_read(op=&quot;map&quot;,</text>
-    <text x="580" y="140" class="mono" font-size="11.3" fill="#79c0ff" font-weight="700" text-anchor="start">    pattern=&quot;callers:ApplyDamage&quot;)</text>
-    <text x="580" y="162" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"></text>
-    <text x="580" y="184" class="mono" font-size="11.3" fill="#f2cc60" font-weight="600" text-anchor="start">src/ai/WaveRunner.luau:114</text>
-    <text x="580" y="206" class="mono" font-size="11.3" fill="#f2cc60" font-weight="600" text-anchor="start">src/ai/BossAI.luau:209</text>
-    <text x="580" y="228" class="mono" font-size="11.3" fill="#f2cc60" font-weight="600" text-anchor="start">src/world/TrapSystem.luau:77</text>
-    <text x="580" y="250" class="mono" font-size="11.3" fill="#f2cc60" font-weight="600" text-anchor="start">src/ai/TurretAI.luau:51</text>
-    <text x="580" y="272" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"></text>
-    <text x="580" y="294" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"># + handoff:fix_crit_shield packs:</text>
-    <text x="580" y="316" class="mono" font-size="11.3" fill="#d2a8ff" font-weight="600" text-anchor="start">!RULE clamp raw &gt;= 0 pre-armor</text>
-    <text x="580" y="338" class="mono" font-size="11.3" fill="#ffa198" font-weight="600" text-anchor="start">!BUG boss crit shield overflow</text>
-    <rect x="576" y="442" width="356" height="36" rx="6" fill="#261d10" stroke="#d29922" stroke-width="1.2"/>
-    <text x="590" y="464" class="mono" font-size="11.2" fill="#f2cc60" font-weight="600" text-anchor="start">Exact line sites + memory rules ready</text>
+  <g clip-path="url(#vp-left)">
+    <g transform="translate(286, 322)"><g class="cam-1"><g transform="translate(-286, -322)">
+      <rect x="-240" y="-140" width="1060" height="880" fill="url(#dot-grid)"/>
+      <circle cx="260" cy="320" r="200" fill="url(#glow-red)" class="s1-raw"/>
+      <circle cx="420" cy="280" r="190" fill="url(#glow-emerald)" class="s1-pruned"/>
+
+      <g transform="translate(269, 169)"><g class="noise-0"><g transform="translate(-269, -169)"><path class="nwire-0" d="M 142 322 C 160.0 322, 160.0 169, 178 169" fill="none" stroke="#7d2e2b" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="154" width="182" height="30" rx="6" fill="#1f1418" stroke="#7d2e2b" stroke-width="1.15"/><text x="189" y="173" class="mono" font-size="10.1" fill="#ff7b72" font-weight="500" text-anchor="start">assets/ui_icons/ (94F)</text></g></g></g><g transform="translate(269, 213)"><g class="noise-1"><g transform="translate(-269, -213)"><path class="nwire-1" d="M 142 322 C 160.0 322, 160.0 213, 178 213" fill="none" stroke="#7d2e2b" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="198" width="182" height="30" rx="6" fill="#1f1418" stroke="#7d2e2b" stroke-width="1.15"/><text x="189" y="217" class="mono" font-size="10.1" fill="#ff7b72" font-weight="500" text-anchor="start">vendor/packages/ (112F)</text></g></g></g><g transform="translate(269, 257)"><g class="noise-2"><g transform="translate(-269, -257)"><path class="nwire-2" d="M 142 322 C 160.0 322, 160.0 257, 178 257" fill="none" stroke="#7d2e2b" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="242" width="182" height="30" rx="6" fill="#1f1418" stroke="#7d2e2b" stroke-width="1.15"/><text x="189" y="261" class="mono" font-size="10.1" fill="#ff7b72" font-weight="500" text-anchor="start">maps/lobby_props/ (68F)</text></g></g></g><g transform="translate(269, 381)"><g class="noise-3"><g transform="translate(-269, -381)"><path class="nwire-3" d="M 142 322 C 160.0 322, 160.0 381, 178 381" fill="none" stroke="#30363d" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="366" width="182" height="30" rx="6" fill="#151a22" stroke="#30363d" stroke-width="1.15"/><text x="189" y="385" class="mono" font-size="10.1" fill="#8b949e" font-weight="500" text-anchor="start">config/locale/ (10F)</text></g></g></g><g transform="translate(269, 425)"><g class="noise-4"><g transform="translate(-269, -425)"><path class="nwire-4" d="M 142 322 C 160.0 322, 160.0 425, 178 425" fill="none" stroke="#30363d" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="410" width="182" height="30" rx="6" fill="#151a22" stroke="#30363d" stroke-width="1.15"/><text x="189" y="429" class="mono" font-size="10.1" fill="#8b949e" font-weight="500" text-anchor="start">scripts/build_ci/ (5F)</text></g></g></g><g transform="translate(269, 469)"><g class="noise-5"><g transform="translate(-269, -469)"><path class="nwire-5" d="M 142 322 C 160.0 322, 160.0 469, 178 469" fill="none" stroke="#7d2e2b" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><rect x="178" y="454" width="182" height="30" rx="6" fill="#1f1418" stroke="#7d2e2b" stroke-width="1.15"/><text x="189" y="473" class="mono" font-size="10.1" fill="#ff7b72" font-weight="500" text-anchor="start">package-lock &amp; .lock (3F)</text></g></g></g>
+      <g class="s1-raw">
+        <path d="M 360 322 C 375.0 322, 375.0 278, 390 278" fill="none" stroke="#30363d" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="3,3"/><rect x="390" y="264" width="148" height="28" rx="5" fill="#10151d" stroke="#2a313c" stroke-width="1.2"/><text x="399" y="282" class="mono" font-size="9.9" fill="#7d8590" font-weight="400" text-anchor="start">CombatService.luau ?</text><path d="M 360 322 C 375.0 322, 375.0 321, 390 321" fill="none" stroke="#30363d" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="3,3"/><rect x="390" y="307" width="148" height="28" rx="5" fill="#10151d" stroke="#2a313c" stroke-width="1.2"/><text x="399" y="325" class="mono" font-size="9.9" fill="#7d8590" font-weight="400" text-anchor="start">BuffManager.luau ?</text><path d="M 360 322 C 375.0 322, 375.0 364, 390 364" fill="none" stroke="#30363d" stroke-width="1.15" stroke-linecap="round" stroke-dasharray="3,3"/><rect x="390" y="350" width="148" height="28" rx="5" fill="#10151d" stroke="#2a313c" stroke-width="1.2"/><text x="399" y="368" class="mono" font-size="9.9" fill="#7d8590" font-weight="400" text-anchor="start">+12 unindexed files...</text>
+        <path class="w-target-raw" d="M 142 322 C 160.0 322, 160.0 322, 178 322" fill="none" stroke="#38bdf8" stroke-width="1.9" stroke-linecap="round" pathLength="100"/><rect x="178" y="306" width="182" height="32" rx="6" fill="#102336" stroke="#38bdf8" stroke-width="1.5"/><text x="189" y="326" class="mono" font-size="10.2" fill="#79c0ff" font-weight="600" text-anchor="start">src/combat/ (14F) [target]</text>
+      </g>
+
+      <g transform="translate(358, 178)"><g class="s1-fold-top"><g transform="translate(-358, -178)"><path d="M 142 322 C 160.0 322, 160.0 178, 178 178" fill="none" stroke="#30363d" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="4,3"/><rect x="178" y="160" width="358" height="36" rx="7" fill="#12171f" stroke="#30363d" stroke-width="1.15" stroke-dasharray="4,3"/><text x="193" y="182" class="mono" font-size="10.2" fill="#8b949e" font-weight="500" text-anchor="start">[+] 292 junk &amp; lock files folded  (skipped by MemIR)</text></g></g></g>
+      <g transform="translate(358, 452)"><g class="s1-fold-bot"><g transform="translate(-358, -452)"><path d="M 142 322 C 160.0 322, 160.0 452, 178 452" fill="none" stroke="#30363d" stroke-width="1.2" stroke-linecap="round" stroke-dasharray="4,3"/><rect x="178" y="436" width="358" height="32" rx="7" fill="#12171f" stroke="#30363d" stroke-width="1.15" stroke-dasharray="4,3"/><text x="193" y="456" class="mono" font-size="10.1" fill="#8b949e" font-weight="500" text-anchor="start">[+] src/ai, src/world headers indexed (line counts)</text></g></g></g>
+      <g class="s1-pruned">
+        <path d="M 142 322 C 160.0 322, 160.0 322, 178 322" fill="none" stroke="#2ea043" stroke-width="2.1" stroke-linecap="round"/><rect x="178" y="301" width="114" height="42" rx="7" fill="#0f2419" stroke="#3fb950" stroke-width="1.6"/><text x="235" y="320" class="mono" font-size="10.8" fill="#7ee787" font-weight="700" text-anchor="middle">src/combat/</text><text x="235" y="335" class="mono" font-size="9.2" fill="#56d364" font-weight="500" text-anchor="middle">14F · hot</text>
+      </g>
+      <path class="hot-wire-0" d="M 292 322 C 309.0 322, 309.0 255, 326 255" fill="none" stroke="#3fb950" stroke-width="2.1" stroke-linecap="round" pathLength="100"/><path class="hot-pulse-0" d="M 292 322 C 309.0 322, 309.0 255, 326 255" fill="none" stroke="#7ee787" stroke-width="2.4" stroke-linecap="round" pathLength="100"/><g transform="translate(432, 255)"><g class="hot-card-0"><g transform="translate(-432, -255)"><circle cx="432" cy="255" r="88" fill="url(#glow-emerald)" opacity="0.55"/><rect x="326" y="227" width="212" height="56" rx="8" fill="#10281c" stroke="#3fb950" stroke-width="1.8"/><circle cx="523" cy="241" r="3.6" fill="#56d364"/><circle cx="523" cy="241" r="3.6" fill="none" stroke="#56d364" stroke-width="1.3" class="radar-ring"/><text x="337" y="249" class="mono" font-size="10.5" fill="#7ee787" font-weight="700" text-anchor="start">* CombatService:ApplyDamage</text><text x="337" y="268" class="mono" font-size="9.6" fill="#a5d6ff" font-weight="500" text-anchor="start">L42-88 · hot 10 · 4in / 2out</text></g></g></g>
+      <path class="hot-wire-1" d="M 292 322 C 309.0 322, 309.0 322, 326 322" fill="none" stroke="#2ea043" stroke-width="1.6" stroke-linecap="round" pathLength="100"/><g transform="translate(432, 322)"><g class="hot-card-1"><g transform="translate(-432, -322)"><rect x="326" y="297" width="212" height="48" rx="7" fill="#101f19" stroke="#2ea043" stroke-width="1.35"/><text x="337" y="317" class="mono" font-size="10.3" fill="#7ee787" font-weight="600" text-anchor="start">* BuffManager:CalcMitigation</text><text x="337" y="334" class="mono" font-size="9.4" fill="#8b949e" font-weight="500" text-anchor="start">L19-54 · hot 7 · 3in / 1out</text></g></g></g>
+      <path class="hot-wire-2" d="M 292 322 C 309.0 322, 309.0 383, 326 383" fill="none" stroke="#238636" stroke-width="1.3" stroke-linecap="round" pathLength="100"/><g transform="translate(432, 383)"><g class="hot-card-2"><g transform="translate(-432, -383)"><rect x="326" y="359" width="212" height="46" rx="7" fill="#0f1918" stroke="#238636" stroke-width="1.2"/><text x="337" y="378" class="mono" font-size="10.3" fill="#c9d1d9" font-weight="600" text-anchor="start">• ShieldState:Absorb</text><text x="337" y="394" class="mono" font-size="9.4" fill="#8b949e" font-weight="500" text-anchor="start">L12-39 · hot 4 · 2in / 0out</text></g></g></g>
+      <g transform="translate(432, 255)"><g class="reticle-lock"><g transform="translate(-432, -255)"><path d="M 320 243 L 320 221 L 342 221 M 522 221 L 544 221 L 544 243 M 320 267 L 320 289 L 342 289 M 522 289 L 544 289 L 544 267" fill="none" stroke="#f2cc60" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/><rect x="434" y="204" width="108" height="17" rx="4.5" fill="#261d0e" stroke="#f2cc60" stroke-width="1.0"/><text x="488" y="215.5" class="sans" font-size="8.5" fill="#f2cc60" font-weight="700" text-anchor="middle">AI LOCKS TARGET</text></g></g></g>
+
+      <!-- Root Repo Node with generous left margin (x=38) so push-in never clips it -->
+      <g class="s1-raw">
+        <rect x="38" y="301" width="104" height="42" rx="7" fill="#161b22" stroke="#8b949e" stroke-width="1.4"/>
+        <text x="90" y="320" class="mono" font-size="11.3" fill="#e6edf3" font-weight="700" text-anchor="middle">repo/</text>
+        <text x="90" y="335" class="mono" font-size="9.4" fill="#ffa198" font-weight="600" text-anchor="middle">306 files</text>
+      </g>
+      <g class="s1-pruned">
+        <rect x="38" y="301" width="104" height="42" rx="7" fill="#0f2419" stroke="#3fb950" stroke-width="1.6"/>
+        <text x="90" y="320" class="mono" font-size="11.3" fill="#7ee787" font-weight="700" text-anchor="middle">repo/</text>
+        <text x="90" y="335" class="mono" font-size="9.1" fill="#a5d6ff" font-weight="600" text-anchor="middle">LOD 0 · 8.6KB</text>
+      </g>
+    </g></g></g>
+    <g transform="translate(286, 322)"><g class="cam-23"><g transform="translate(-286, -322)">
+      <rect x="-240" y="-140" width="1060" height="880" fill="url(#dot-grid)"/>
+      <g class="bowtie-labels"><rect x="28" y="140" width="150" height="17" rx="4" fill="#241c0f" stroke="#7a5817" stroke-width="0.9"/><text x="103" y="152" class="sans" font-size="8.6" fill="#f2cc60" font-weight="700" text-anchor="middle">WHO CALLS IT (4 SITES)</text><g class="s2-only-tag"><rect x="232" y="195" width="108" height="17" rx="4" fill="#241c0f" stroke="#7a5817" stroke-width="0.9"/><text x="286" y="207" class="sans" font-size="8.6" fill="#f2cc60" font-weight="700" text-anchor="middle">BUG TARGET</text></g><g class="s3-ok"><rect x="224" y="195" width="124" height="17" rx="4" fill="#0f2a1d" stroke="#3fb950" stroke-width="1.0"/><text x="286" y="207" class="sans" font-size="8.6" fill="#7ee787" font-weight="700" text-anchor="middle">FIXED &amp; VERIFIED</text></g><rect x="396" y="182" width="146" height="17" rx="4" fill="#111f31" stroke="#26558f" stroke-width="0.9"/><text x="469" y="194" class="sans" font-size="8.5" fill="#79c0ff" font-weight="700" text-anchor="middle">WHAT IT CALLS (CALLEES)</text></g>
+      <path class="cw-0" d="M 208 258 C 193.0 258, 193.0 179, 178 179" fill="none" stroke="#d29922" stroke-width="1.75" stroke-linecap="round" pathLength="100"/><path class="cpulse-0" d="M 178 179 C 193.0 179, 193.0 258, 208 258" fill="none" stroke="#f2cc60" stroke-width="2.3" stroke-linecap="round" pathLength="100"/><g transform="translate(103, 179)"><g class="ccard-0"><g transform="translate(-103, -179)"><rect x="28" y="162" width="150" height="34" rx="6.5" fill="#1d1810" stroke="#d29922" stroke-width="1.4"/><text x="38" y="183" class="mono" font-size="10.0" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- WaveRunner.luau:114</text></g></g></g><path class="cw-1" d="M 208 258 C 193.0 258, 193.0 221, 178 221" fill="none" stroke="#d29922" stroke-width="1.75" stroke-linecap="round" pathLength="100"/><path class="cpulse-1" d="M 178 221 C 193.0 221, 193.0 258, 208 258" fill="none" stroke="#f2cc60" stroke-width="2.3" stroke-linecap="round" pathLength="100"/><g transform="translate(103, 221)"><g class="ccard-1"><g transform="translate(-103, -221)"><rect x="28" y="204" width="150" height="34" rx="6.5" fill="#1d1810" stroke="#d29922" stroke-width="1.4"/><text x="38" y="225" class="mono" font-size="10.0" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- BossAI.luau:209</text></g></g></g><path class="s3-ok" d="M 208 258 C 193.0 258, 193.0 221, 178 221" fill="none" stroke="#3fb950" stroke-width="2.2" stroke-linecap="round"/><path class="s3-pulse" d="M 178 221 C 193.0 221, 193.0 258, 208 258" fill="none" stroke="#7ee787" stroke-width="2.5" stroke-linecap="round" pathLength="100"/><g transform="translate(103, 221)"><g class="s3-ok-pop"><g transform="translate(-103, -221)"><rect x="28" y="204" width="150" height="34" rx="6.5" fill="#0f291c" stroke="#3fb950" stroke-width="1.8"/><text x="38" y="225" class="mono" font-size="10.0" fill="#7ee787" font-weight="700" text-anchor="start">[OK] BossAI.luau:209</text></g></g></g><path class="cw-2" d="M 208 258 C 193.0 258, 193.0 263, 178 263" fill="none" stroke="#d29922" stroke-width="1.75" stroke-linecap="round" pathLength="100"/><path class="cpulse-2" d="M 178 263 C 193.0 263, 193.0 258, 208 258" fill="none" stroke="#f2cc60" stroke-width="2.3" stroke-linecap="round" pathLength="100"/><g transform="translate(103, 263)"><g class="ccard-2"><g transform="translate(-103, -263)"><rect x="28" y="246" width="150" height="34" rx="6.5" fill="#1d1810" stroke="#d29922" stroke-width="1.4"/><text x="38" y="267" class="mono" font-size="10.0" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TrapSystem.luau:77</text></g></g></g><path class="cw-3" d="M 208 258 C 193.0 258, 193.0 305, 178 305" fill="none" stroke="#d29922" stroke-width="1.75" stroke-linecap="round" pathLength="100"/><path class="cpulse-3" d="M 178 305 C 193.0 305, 193.0 258, 208 258" fill="none" stroke="#f2cc60" stroke-width="2.3" stroke-linecap="round" pathLength="100"/><g transform="translate(103, 305)"><g class="ccard-3"><g transform="translate(-103, -305)"><rect x="28" y="288" width="150" height="34" rx="6.5" fill="#1d1810" stroke="#d29922" stroke-width="1.4"/><text x="38" y="309" class="mono" font-size="10.0" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TurretAI.luau:51</text></g></g></g>
+      <path class="rw-0" d="M 364 258 C 380.0 258, 380.0 229, 396 229" fill="none" stroke="#388bfd" stroke-width="1.7" stroke-linecap="round" pathLength="100"/><path class="rpulse-0" d="M 364 258 C 380.0 258, 380.0 229, 396 229" fill="none" stroke="#79c0ff" stroke-width="2.2" stroke-linecap="round" pathLength="100"/><g transform="translate(469, 229)"><g class="rcard-0"><g transform="translate(-469, -229)"><rect x="396" y="206" width="146" height="46" rx="6.5" fill="#101b29" stroke="#388bfd" stroke-width="1.4"/><text x="407" y="225" class="mono" font-size="10.2" fill="#79c0ff" font-weight="600" text-anchor="start">BuffManager</text><text x="407" y="241" class="mono" font-size="10.4" fill="#e6edf3" font-weight="600" text-anchor="start">:CalcMitigation</text></g></g></g><path class="s3-ok" d="M 364 258 C 380.0 258, 380.0 229, 396 229" fill="none" stroke="#3fb950" stroke-width="1.9" stroke-linecap="round"/><g transform="translate(469, 229)"><g class="s3-ok"><g transform="translate(-469, -229)"><rect x="396" y="206" width="146" height="46" rx="6.5" fill="#0f2419" stroke="#3fb950" stroke-width="1.5"/><text x="407" y="225" class="mono" font-size="10.2" fill="#7ee787" font-weight="600" text-anchor="start">BuffManager</text><text x="407" y="241" class="mono" font-size="10.4" fill="#ffffff" font-weight="600" text-anchor="start">:CalcMitigation</text></g></g></g><path class="rw-1" d="M 364 258 C 380.0 258, 380.0 291, 396 291" fill="none" stroke="#388bfd" stroke-width="1.7" stroke-linecap="round" pathLength="100"/><path class="rpulse-1" d="M 364 258 C 380.0 258, 380.0 291, 396 291" fill="none" stroke="#79c0ff" stroke-width="2.2" stroke-linecap="round" pathLength="100"/><g transform="translate(469, 291)"><g class="rcard-1"><g transform="translate(-469, -291)"><rect x="396" y="268" width="146" height="46" rx="6.5" fill="#101b29" stroke="#388bfd" stroke-width="1.4"/><text x="407" y="287" class="mono" font-size="10.2" fill="#79c0ff" font-weight="600" text-anchor="start">ShieldState</text><text x="407" y="303" class="mono" font-size="10.4" fill="#e6edf3" font-weight="600" text-anchor="start">:Absorb</text></g></g></g><path class="s3-ok" d="M 364 258 C 380.0 258, 380.0 291, 396 291" fill="none" stroke="#3fb950" stroke-width="1.9" stroke-linecap="round"/><g transform="translate(469, 291)"><g class="s3-ok"><g transform="translate(-469, -291)"><rect x="396" y="268" width="146" height="46" rx="6.5" fill="#0f2419" stroke="#3fb950" stroke-width="1.5"/><text x="407" y="287" class="mono" font-size="10.2" fill="#7ee787" font-weight="600" text-anchor="start">ShieldState</text><text x="407" y="303" class="mono" font-size="10.4" fill="#ffffff" font-weight="600" text-anchor="start">:Absorb</text></g></g></g>
+      <g transform="translate(286, 358)"><g class="mem-card"><g transform="translate(-286, -358)"><line x1="286" y1="299" x2="286" y2="324" stroke="#a371f7" stroke-width="1.8"/><circle cx="286" cy="324" r="3.2" fill="#d2a8ff"/><rect x="184" y="324" width="210" height="68" rx="8" fill="#1a1326" stroke="#a371f7" stroke-width="1.45"/><rect x="185" y="325" width="208" height="19" rx="7" fill="#271c3b"/><text x="289" y="338" class="sans" font-size="8.4" fill="#d2a8ff" font-weight="700" text-anchor="middle">MEMIR MEMORY · PINNED RULES</text><text x="194" y="361" class="mono" font-size="9.6" fill="#d2a8ff" font-weight="700" text-anchor="start">!RULE</text><text x="232" y="361" class="mono" font-size="9.6" fill="#e6edf3" font-weight="500" text-anchor="start">clamp raw &gt;= 0 pre-armor</text><text x="194" y="380" class="mono" font-size="9.6" fill="#ffa198" font-weight="700" text-anchor="start">!BUG</text><text x="232" y="380" class="mono" font-size="9.6" fill="#ffa198" font-weight="500" text-anchor="start">boss crit shield overflow</text></g></g></g>
+      <circle cx="286" cy="258" r="102" fill="url(#glow-amber)" class="s2-glow"/><rect x="208" y="217" width="156" height="82" rx="10" fill="#231b0e" stroke="#d29922" stroke-width="2.0"/><text x="286" y="240" class="mono" font-size="10.8" fill="#f2cc60" font-weight="700" text-anchor="middle">CombatService</text><text x="286" y="262" class="mono" font-size="12.6" fill="#ffffff" font-weight="700" text-anchor="middle">:ApplyDamage</text><text x="286" y="282" class="mono" font-size="9.6" fill="#c9d1d9" font-weight="500" text-anchor="middle">L42-88 · 1-hop focus</text>
+      <circle cx="286" cy="258" r="115" fill="url(#glow-emerald)" class="s3-ok"/><g transform="translate(286, 258)"><g class="s3-shockwave"><g transform="translate(-286, -258)"><circle cx="286" cy="258" r="54" fill="none" stroke="#56d364" stroke-width="2.4"/></g></g></g><g transform="translate(286, 258)"><g class="s3-ok-pop"><g transform="translate(-286, -258)"><rect x="208" y="217" width="156" height="82" rx="10" fill="#0f2a1d" stroke="#3fb950" stroke-width="2.2"/><text x="286" y="240" class="mono" font-size="10.6" fill="#7ee787" font-weight="700" text-anchor="middle">[OK] CombatService</text><text x="286" y="262" class="mono" font-size="12.6" fill="#ffffff" font-weight="700" text-anchor="middle">:ApplyDamage</text><text x="286" y="282" class="mono" font-size="9.5" fill="#7ee787" font-weight="600" text-anchor="middle">L42-88 · patched &amp; green</text></g></g></g>
+      <g transform="translate(285, 452)"><g class="s2-hint-card"><g transform="translate(-285, -452)"><rect x="28" y="416" width="514" height="72" rx="8" fill="#1c160d" stroke="#7a5817" stroke-width="1.2"/><text x="44" y="439" class="sans" font-size="9.8" fill="#f2cc60" font-weight="700" text-anchor="start">WHY THIS MATTERS: ZERO BLIND GREPPING</text><text x="44" y="459" class="sans" font-size="11.0" fill="#e6edf3" font-weight="500" text-anchor="start">AI got exact file:line callers + project rules in 1 read-only call.</text><text x="44" y="476" class="sans" font-size="10.3" fill="#8b949e" font-weight="500" text-anchor="start">No 48-hit grep noise · No full-file dumps · Ready to patch safely.</text></g></g></g>
+      <g transform="translate(285, 451)"><g class="s3-patch-card"><g transform="translate(-285, -451)"><rect x="28" y="406" width="514" height="90" rx="9" fill="#0d2219" stroke="#3fb950" stroke-width="1.6"/><rect x="29" y="407" width="512" height="22" rx="8" fill="#133324"/><text x="285" y="422" class="sans" font-size="9.1" fill="#7ee787" font-weight="700" text-anchor="middle">PY_EXEC ATOMIC TRANSACTION  ·  PATCH + INLINE TEST IN 1 TURN</text><line x1="312" y1="435" x2="312" y2="488" stroke="#224e38" stroke-width="1"/><text x="42" y="446" class="sans" font-size="9.8" fill="#a5d6ff" font-weight="700" text-anchor="start">CombatService.luau &amp; BossAI.luau:</text><text x="42" y="465" class="mono" font-size="10.2" fill="#ffa198" font-weight="600" text-anchor="start">- dmg = raw - armor</text><text x="42" y="483" class="mono" font-size="10.2" fill="#7ee787" font-weight="700" text-anchor="start">+ dmg = max(0, raw) - armor</text><text x="426" y="448" class="sans" font-size="9.2" fill="#8b949e" font-weight="700" text-anchor="middle">AUTO-VERIFY (pytest -q)</text><text x="426" y="472" class="sans" font-size="17.0" fill="#56d364" font-weight="800" text-anchor="middle">26 / 26 PASSED</text><text x="426" y="487" class="mono" font-size="9.0" fill="#7ee787" font-weight="500" text-anchor="middle">0.42s · undo_edits() in RAM</text></g></g></g>
+    </g></g></g>
+
+    <!-- Cyan MemIR Laser Scan Beam -->
+    <g class="laser-beam">
+      <rect x="17" y="133" width="54" height="378" fill="url(#laser-grad)"/>
+    </g>
+
+    <!-- Step 4 Crisp Summary & 3-Tool Role Legend -->
+    <g transform="translate(286, 322)"><g class="s4-overlay"><g transform="translate(-286, -322)"><rect x="26" y="144" width="520" height="356" rx="10" fill="#0c121a" stroke="#3fb950" stroke-width="1.5"/><rect x="40" y="158" width="492" height="66" rx="8" fill="#0f2419" stroke="#2ea043" stroke-width="1.2"/><circle cx="58" cy="177" r="7" fill="#238636"/><text x="58" y="181" class="sans" font-size="10.5" fill="#ffffff" font-weight="800" text-anchor="middle">✓</text><text x="74" y="181" class="sans" font-size="9.8" fill="#7ee787" font-weight="700" text-anchor="start">AI AGENT REPLY TO YOU (DONE IN 2 TOOL CALLS)</text><text x="48" y="200" class="sans" font-size="10.7" fill="#f0f6fc" font-weight="500" text-anchor="start">&quot;Fixed crit overflow in CombatService:ApplyDamage &amp; BossAI:209.</text><text x="52" y="215" class="sans" font-size="10.7" fill="#c9d1d9" font-weight="500" text-anchor="start">Verified all 4 call sites · 26/26 tests passed · 0 disk spills.&quot;</text><rect x="40" y="234" width="492" height="68" rx="8" fill="#101824" stroke="#263242" stroke-width="1.0"/><line x1="163" y1="244" x2="163" y2="292" stroke="#243040" stroke-width="1"/><line x1="286" y1="244" x2="286" y2="292" stroke="#243040" stroke-width="1"/><line x1="409" y1="244" x2="409" y2="292" stroke="#243040" stroke-width="1"/><text x="101" y="268" class="sans" font-size="19.0" fill="#56d364" font-weight="800" text-anchor="middle">-68.0%</text><text x="101" y="287" class="sans" font-size="9.8" fill="#8b949e" font-weight="600" text-anchor="middle">Work Calls</text><text x="224" y="268" class="sans" font-size="19.0" fill="#79c0ff" font-weight="800" text-anchor="middle">-42.1%</text><text x="224" y="287" class="sans" font-size="9.8" fill="#8b949e" font-weight="600" text-anchor="middle">Token Quota</text><text x="347" y="268" class="sans" font-size="19.0" fill="#d2a8ff" font-weight="800" text-anchor="middle">-31.0%</text><text x="347" y="287" class="sans" font-size="9.8" fill="#8b949e" font-weight="600" text-anchor="middle">LLM Turns</text><text x="470" y="268" class="sans" font-size="18.0" fill="#7ee787" font-weight="800" text-anchor="middle">0 spills</text><text x="470" y="287" class="sans" font-size="9.8" fill="#8b949e" font-weight="600" text-anchor="middle">&lt;= 8.8 KB Cap</text><text x="42" y="323" class="sans" font-size="9.6" fill="#8b949e" font-weight="700" text-anchor="start">WHAT EACH COMPONENT DID FOR THE AI:</text><rect x="40" y="332" width="492" height="46" rx="7" fill="#0f1c2b" stroke="#388bfd" stroke-width="1.1"/><rect x="50" y="344" width="78" height="22" rx="5" fill="#132c47" stroke="#58a6ff" stroke-width="1.0"/><text x="89" y="359" class="mono" font-size="10.2" fill="#79c0ff" font-weight="700" text-anchor="middle">cm_read</text><text x="140" y="352" class="sans" font-size="10.8" fill="#f0f6fc" font-weight="700" text-anchor="start">Read-Only Map &amp; Exact Callers (0 exec)</text><text x="140" y="369" class="sans" font-size="9.9" fill="#9eb0c4" font-weight="400" text-anchor="start">Replaced blind grep loops; safe for auto-allow &amp; Plan Mode.</text><rect x="40" y="386" width="492" height="46" rx="7" fill="#181326" stroke="#a371f7" stroke-width="1.1"/><rect x="50" y="398" width="78" height="22" rx="5" fill="#291c42" stroke="#d2a8ff" stroke-width="1.0"/><text x="89" y="413" class="mono" font-size="10.2" fill="#d2a8ff" font-weight="700" text-anchor="middle">MemIR</text><text x="140" y="406" class="sans" font-size="10.8" fill="#f0f6fc" font-weight="700" text-anchor="start">ASCII Context Compressor + Pinned Memory</text><text x="140" y="423" class="sans" font-size="9.9" fill="#b7a9cc" font-weight="400" text-anchor="start">Shrank 10.77 MB -&gt; 8.59 KB &amp; kept !RULE / !BUG across turns.</text><rect x="40" y="440" width="492" height="46" rx="7" fill="#0e2219" stroke="#3fb950" stroke-width="1.1"/><rect x="50" y="452" width="78" height="22" rx="5" fill="#133624" stroke="#56d364" stroke-width="1.0"/><text x="89" y="467" class="mono" font-size="10.2" fill="#7ee787" font-weight="700" text-anchor="middle">py_exec</text><text x="140" y="460" class="sans" font-size="10.8" fill="#f0f6fc" font-weight="700" text-anchor="start">Persistent Python REPL (Edit + Test in 1 Call)</text><text x="140" y="477" class="sans" font-size="9.9" fill="#9ec2ad" font-weight="400" text-anchor="start">Batched 2 file patches + undo snapshot + pytest verification.</text></g></g></g>
   </g>
 
-  <!-- Stage 4 -->
-  <g class="s4">
-    <path d="M 180 132 C 196.0 132, 196.0 212, 212 212" fill="none" stroke="#3fb950" stroke-width="1.8"/><rect x="28" y="112" width="152" height="40" rx="6" fill="#1b1813" stroke="#3fb950" stroke-width="1.2"/><text x="37" y="136" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- WaveRunner.luau:114</text><path d="M 180 190 C 196.0 190, 196.0 212, 212 212" fill="none" stroke="#3fb950" stroke-width="1.8"/><rect x="28" y="170" width="152" height="40" rx="6" fill="#132a20" stroke="#3fb950" stroke-width="1.2"/><text x="37" y="194" class="mono" font-size="10.5" fill="#7ee787" font-weight="600" text-anchor="start">[OK] BossAI.luau:209</text><path d="M 180 248 C 196.0 248, 196.0 212, 212 212" fill="none" stroke="#3fb950" stroke-width="1.8"/><rect x="28" y="228" width="152" height="40" rx="6" fill="#1b1813" stroke="#3fb950" stroke-width="1.2"/><text x="37" y="252" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TrapSystem.luau:77</text><path d="M 180 306 C 196.0 306, 196.0 212, 212 212" fill="none" stroke="#3fb950" stroke-width="1.8"/><rect x="28" y="286" width="152" height="40" rx="6" fill="#1b1813" stroke="#3fb950" stroke-width="1.2"/><text x="37" y="310" class="mono" font-size="10.5" fill="#f2cc60" font-weight="600" text-anchor="start">&lt;- TurretAI.luau:51</text><rect x="212" y="168" width="154" height="88" rx="8" fill="#132a20" stroke="#3fb950" stroke-width="2.0"/><text x="289" y="194" class="mono" font-size="11.3" fill="#7ee787" font-weight="700" text-anchor="middle">[OK] CombatService</text><text x="289" y="215" class="mono" font-size="12.5" fill="#ffffff" font-weight="700" text-anchor="middle">:ApplyDamage</text><text x="289" y="237" class="mono" font-size="10.2" fill="#8b949e" font-weight="400" text-anchor="middle">L42-88 (1-hop focus)</text><line x1="289" y1="256" x2="289" y2="278" stroke="#a371f7" stroke-width="1.5"/><rect x="196" y="278" width="186" height="56" rx="6" fill="#1c1626" stroke="#a371f7" stroke-width="1.2"/><text x="206" y="299" class="mono" font-size="10.5" fill="#d2a8ff" font-weight="600" text-anchor="start">!RULE clamp raw &gt;= 0</text><text x="206" y="319" class="mono" font-size="10.5" fill="#ffa198" font-weight="600" text-anchor="start">!BUG boss crit overflow</text><path d="M 366 212 C 382.0 212, 382.0 178, 398 178" fill="none" stroke="#3fb950" stroke-width="1.7"/><rect x="398" y="154" width="142" height="48" rx="6" fill="#12261e" stroke="#3fb950" stroke-width="1.2"/><text x="408" y="174" class="mono" font-size="10.6" fill="#7ee787" font-weight="600" text-anchor="start">BuffManager</text><text x="408" y="191" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="start">:CalcMitigation</text><path d="M 366 212 C 382.0 212, 382.0 250, 398 250" fill="none" stroke="#3fb950" stroke-width="1.7"/><rect x="398" y="226" width="142" height="48" rx="6" fill="#12261e" stroke="#3fb950" stroke-width="1.2"/><text x="408" y="246" class="mono" font-size="10.6" fill="#7ee787" font-weight="600" text-anchor="start">ShieldState</text><text x="408" y="263" class="mono" font-size="10.8" fill="#e6edf3" font-weight="600" text-anchor="start">:Absorb</text><rect x="28" y="362" width="512" height="62" rx="6" fill="#10241c" stroke="#3fb950" stroke-width="1.5"/><text x="44" y="386" class="mono" font-size="12.5" fill="#7ee787" font-weight="700" text-anchor="start">RESULT: -68.0% Work Calls  ·  -42.1% Token Quota</text><text x="44" y="408" class="mono" font-size="11.5" fill="#a5d6ff" font-weight="600" text-anchor="start">        -31.0% LLM Turns   ·  0 Disk Spills (&lt;= 8.8 KB)</text><rect x="28" y="442" width="512" height="36" rx="6" fill="#12261e" stroke="#3fb950" stroke-width="1.2"/><text x="42" y="464" class="mono" font-size="11.5" fill="#7ee787" font-weight="700" text-anchor="start">ATOMIC APPLY + VERIFY: 2 files patched &amp; tested in 1 turn</text>
-    <text x="580" y="118" class="mono" font-size="11.3" fill="#56d364" font-weight="700" text-anchor="start">$ py_exec (1 atomic round-trip)</text>
-    <text x="580" y="140" class="mono" font-size="11.3" fill="#e6edf3" font-weight="400" text-anchor="start">apply_edits([</text>
-    <text x="580" y="162" class="mono" font-size="11.3" fill="#a5d6ff" font-weight="400" text-anchor="start">  {&quot;path&quot;: &quot;.../CombatService.luau&quot;,</text>
-    <text x="580" y="184" class="mono" font-size="11.3" fill="#a5d6ff" font-weight="400" text-anchor="start">   &quot;old&quot;: &quot;raw - arm&quot;, &quot;new&quot;: &quot;max(0,raw)-arm&quot;},</text>
-    <text x="580" y="206" class="mono" font-size="11.3" fill="#a5d6ff" font-weight="400" text-anchor="start">  {&quot;path&quot;: &quot;.../BossAI.luau&quot;, ...}</text>
-    <text x="580" y="228" class="mono" font-size="11.3" fill="#e6edf3" font-weight="400" text-anchor="start">], verify=&quot;pytest -q&quot;)</text>
-    <text x="580" y="250" class="mono" font-size="11.3" fill="#8b949e" font-weight="400" text-anchor="start"></text>
-    <text x="580" y="272" class="mono" font-size="11.3" fill="#7ee787" font-weight="700" text-anchor="start">[OK] 2 files, 2 hunks applied</text>
-    <text x="580" y="294" class="mono" font-size="11.3" fill="#7ee787" font-weight="600" text-anchor="start">[OK] undo_edits() snapshot in RAM</text>
-    <text x="580" y="316" class="mono" font-size="11.3" fill="#56d364" font-weight="700" text-anchor="start">[verify] 26 passed in 0.42s</text>
-    <text x="580" y="338" class="mono" font-size="11.3" fill="#79c0ff" font-weight="600" text-anchor="start">[budget] 1,840 B / 8,800 B (0 spills)</text>
-    <rect x="576" y="442" width="356" height="36" rx="6" fill="#12261e" stroke="#3fb950" stroke-width="1.2"/>
-    <text x="590" y="464" class="mono" font-size="11.2" fill="#7ee787" font-weight="700" text-anchor="start">Total: 2 calls (-77.8%) · 42.9k tok</text>
+  <!-- ================================================================== -->
+  <!-- RIGHT PANEL: LIVE AI ARCHITECTURE ROUTER + WHAT IT DOES + PAYLOAD  -->
+  <!-- ================================================================== -->
+  <rect x="568" y="104" width="376" height="408" rx="9" fill="#090c10" stroke="#242b35" stroke-width="1.2"/>
+  <line x1="568" y1="132" x2="944" y2="132" stroke="#21262d"/>
+  <text x="582" y="122" class="sans" font-size="10.3" fill="#8b949e" font-weight="700" text-anchor="start">INSIDE THE AI AGENT</text>
+
+  <g class="st1">
+    <rect x="810" y="110" width="122" height="17" rx="8.5" fill="#102838" stroke="#38bdf8" stroke-width="1.0"/>
+    <text x="871" y="122" class="mono" font-size="8.8" fill="#79c0ff" font-weight="700" text-anchor="middle">READ-ONLY PHASE</text>
+  </g>
+  <g class="st2">
+    <rect x="810" y="110" width="122" height="17" rx="8.5" fill="#261d0e" stroke="#d29922" stroke-width="1.0"/>
+    <text x="871" y="122" class="mono" font-size="8.8" fill="#f2cc60" font-weight="700" text-anchor="middle">TRACE &amp; MEMORY</text>
+  </g>
+  <g class="st3">
+    <rect x="810" y="110" width="122" height="17" rx="8.5" fill="#0f2b1e" stroke="#3fb950" stroke-width="1.0"/>
+    <text x="871" y="122" class="mono" font-size="8.8" fill="#56d364" font-weight="700" text-anchor="middle">EDIT + TEST PHASE</text>
+  </g>
+  <g class="st4">
+    <rect x="810" y="110" width="122" height="17" rx="8.5" fill="#0f2f21" stroke="#56d364" stroke-width="1.0"/>
+    <text x="871" y="122" class="mono" font-size="8.8" fill="#7ee787" font-weight="700" text-anchor="middle">COMPLETE (2 CALLS)</text>
   </g>
 
-  <!-- Bottom HUD -->
-  <path d="M 1 504 L 959 504 L 959 528 Q 959 539 948 539 L 12 539 Q 1 539 1 528 Z" fill="#161b22"/>
-  <line x1="0" y1="504" x2="960" y2="504" stroke="#30363d"/>
-  <text x="20" y="526" class="mono" font-size="11" fill="#8b949e" font-weight="400" text-anchor="start">github.com/memir-dev/CodeModeAgy · Zero-Dependency MCP Server (Python 3.8+ stdlib)</text>
-  <text x="940" y="526" class="mono" font-size="11" fill="#58a6ff" font-weight="600" text-anchor="end">Antigravity · Claude Code · Cursor · Codex</text>
+  <!-- 1. LIVE ARCHITECTURE ROUTER (AI Agent -> cm_read / py_exec -> Repo) -->
+  <rect x="578" y="139" width="356" height="70" rx="8" fill="#0d121a" stroke="#1f2630" stroke-width="1.0"/>
+  <!-- Wires -->
+  <path d="M 654 174 C 674.0 174, 674.0 158, 694 158" fill="none" stroke="#2d3848" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M 820 158 C 840.0 158, 840.0 174, 860 174" fill="none" stroke="#2d3848" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M 654 174 C 674.0 174, 674.0 190, 694 190" fill="none" stroke="#2d3848" stroke-width="1.6" stroke-linecap="round"/>
+  <path d="M 820 190 C 840.0 190, 840.0 174, 860 174" fill="none" stroke="#2d3848" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Active glowing signal pulses along wires -->
+  <path class="rt-pulse-cm" d="M 654 174 C 674.0 174, 674.0 158, 694 158" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" pathLength="100"/>
+  <path class="rt-pulse-cm" d="M 820 158 C 840.0 158, 840.0 174, 860 174" fill="none" stroke="#38bdf8" stroke-width="2.4" stroke-linecap="round" pathLength="100"/>
+  <path class="rt-pulse-py" d="M 654 174 C 674.0 174, 674.0 190, 694 190" fill="none" stroke="#56d364" stroke-width="2.4" stroke-linecap="round" pathLength="100"/>
+  <path class="rt-pulse-py" d="M 820 190 C 840.0 190, 840.0 174, 860 174" fill="none" stroke="#56d364" stroke-width="2.4" stroke-linecap="round" pathLength="100"/>
+
+  <!-- AI Agent Node -->
+  <rect x="586" y="155" width="68" height="38" rx="7" fill="#161f2e" stroke="#58a6ff" stroke-width="1.25"/>
+  <text x="620" y="171" class="sans" font-size="11.0" fill="#ffffff" font-weight="800" text-anchor="middle">AI</text>
+  <text x="620" y="185" class="sans" font-size="9.2" fill="#79c0ff" font-weight="600" text-anchor="middle">Agent</text>
+
+  <!-- Split-Privilege Tool 1: cm_read -->
+  <rect class="rt-cm-chip" x="694" y="145" width="126" height="26" rx="6" fill="#121720" stroke="#30363d" stroke-width="1.35"/>
+  <text x="757" y="161.5" class="mono" font-size="9.2" fill="#e6edf3" font-weight="700" text-anchor="middle">cm_read · read-only</text>
+
+  <!-- Split-Privilege Tool 2: py_exec -->
+  <rect class="rt-py-chip" x="694" y="177" width="126" height="26" rx="6" fill="#11161e" stroke="#262c36" stroke-width="1.35"/>
+  <text x="757" y="193.5" class="mono" font-size="9.2" fill="#e6edf3" font-weight="700" text-anchor="middle">py_exec · edit+test</text>
+
+  <!-- Repo Node -->
+  <rect x="860" y="155" width="66" height="38" rx="7" fill="#131a24" stroke="#30363d" stroke-width="1.2"/>
+  <text x="893" y="171" class="sans" font-size="10.8" fill="#e6edf3" font-weight="700" text-anchor="middle">Repo</text>
+  <text x="893" y="185" class="mono" font-size="9.0" fill="#8b949e" font-weight="600" text-anchor="middle">306F</text>
+
+  <!-- 2. "WHAT AI DOES NOW" PLAIN-ENGLISH CALLOUT BOX (y=216..266) -->
+  <g class="st1">
+    <rect x="578" y="216" width="356" height="50" rx="7" fill="#0e1e2c" stroke="#38bdf8" stroke-width="1.1"/>
+    <text x="590" y="235" class="sans" font-size="11.0" fill="#79c0ff" font-weight="700" text-anchor="start">STEP 1: AI maps 306 files without reading them</text>
+    <text x="590" y="254" class="sans" font-size="10.1" fill="#c9d1d9" font-weight="400" text-anchor="start">cm_read folds 292 junk files &amp; ranks hot symbols (0 exec).</text>
+  </g>
+  <g class="st2">
+    <rect x="578" y="216" width="356" height="50" rx="7" fill="#231a0d" stroke="#d29922" stroke-width="1.1"/>
+    <text x="590" y="235" class="sans" font-size="11.0" fill="#f2cc60" font-weight="700" text-anchor="start">STEP 2: AI traces every caller &amp; loads rules</text>
+    <text x="590" y="254" class="sans" font-size="10.1" fill="#e6edf3" font-weight="400" text-anchor="start">Gets exact file:line call sites + MemIR !RULE/!BUG context.</text>
+  </g>
+  <g class="st3">
+    <rect x="578" y="216" width="356" height="50" rx="7" fill="#0d2419" stroke="#3fb950" stroke-width="1.1"/>
+    <text x="590" y="235" class="sans" font-size="11.0" fill="#7ee787" font-weight="700" text-anchor="start">STEP 3: AI patches 2 files &amp; tests in 1 turn</text>
+    <text x="590" y="254" class="sans" font-size="10.1" fill="#e6edf3" font-weight="400" text-anchor="start">py_exec applies edits atomically, saves undo &amp; runs pytest.</text>
+  </g>
+  <g class="st4">
+    <rect x="578" y="216" width="356" height="50" rx="7" fill="#0d271c" stroke="#56d364" stroke-width="1.2"/>
+    <text x="590" y="235" class="sans" font-size="11.0" fill="#56d364" font-weight="700" text-anchor="start">STEP 4: AI replies — 42.1% less quota spent</text>
+    <text x="590" y="254" class="sans" font-size="10.1" fill="#e6edf3" font-weight="400" text-anchor="start">2 tool calls instead of 9 · 0 disk spills · 26/26 tests pass.</text>
+  </g>
+
+  <!-- 3. COMPACT MCP CALL & RESPONSE STREAM (y=274..414) -->
+  <rect x="578" y="274" width="356" height="138" rx="7" fill="#070a0e" stroke="#1e2530" stroke-width="1.0"/>
+  <g clip-path="url(#vp-right-code)">
+    <g><g class="c0-0"><text x="588" y="294" class="mono" font-size="10.3" fill="#8b949e" font-weight="600" text-anchor="start"># AI receives your prompt...</text></g>
+      <g class="c0-1"><text x="588" y="314" class="mono" font-size="10.3" fill="#ffa198" font-weight="600" text-anchor="start"># Without CodeModeAgy (Baseline):</text></g>
+      <g class="c0-2"><text x="588" y="334" class="mono" font-size="10.3" fill="#f85149" font-weight="500" text-anchor="start">$ grep &quot;ApplyDamage&quot; -&gt; 48 noisy hits</text></g>
+      <g class="c0-3"><text x="588" y="354" class="mono" font-size="10.3" fill="#f85149" font-weight="500" text-anchor="start">$ read_file x6 -&gt; context disk spill!</text></g>
+      <g class="c0-4"><text x="588" y="374" class="mono" font-size="10.3" fill="#79c0ff" font-weight="700" text-anchor="start"># With CodeModeAgy -&gt; calling cm_read:</text></g>
+      <g class="c0-5"><text x="588" y="394" class="mono" font-size="10.3" fill="#38bdf8" font-weight="700" text-anchor="start">&gt;&gt;&gt; Firing MemIR laser scan...</text></g></g>
+    <g><g class="c1-0"><text x="588" y="294" class="mono" font-size="10.3" fill="#79c0ff" font-weight="700" text-anchor="start">$ cm_read(op=&quot;map&quot;, cwd=&quot;/repo&quot;)</text></g>
+      <g class="c1-1"><text x="588" y="314" class="mono" font-size="10.3" fill="#56d364" font-weight="500" text-anchor="start"># readOnlyHint: true · 0 exec · 141ms</text></g>
+      <g class="c1-2"><text x="588" y="334" class="mono" font-size="10.3" fill="#d2a8ff" font-weight="600" text-anchor="start">@proj game | 306F -&gt; 8.59KB (1,284x)</text></g>
+      <g class="c1-3"><text x="588" y="354" class="mono" font-size="10.3" fill="#7ee787" font-weight="700" text-anchor="start">F src/combat/CombatService.luau (184L)</text></g>
+      <g class="c1-4"><text x="599" y="374" class="mono" font-size="10.3" fill="#e6edf3" font-weight="600" text-anchor="start">fn ApplyDamage(t, raw) L42-88 [hot:10]</text></g>
+      <g class="c1-5"><text x="610" y="394" class="mono" font-size="10.3" fill="#ffa657" font-weight="500" text-anchor="start">&lt; 4 callers  &gt; CalcMitigation,Absorb</text></g></g>
+    <g><g class="c2-0"><text x="588" y="294" class="mono" font-size="10.3" fill="#79c0ff" font-weight="700" text-anchor="start">$ cm_read(op=&quot;map&quot;,</text></g>
+      <g class="c2-1"><text x="610" y="314" class="mono" font-size="10.3" fill="#79c0ff" font-weight="700" text-anchor="start">pattern=&quot;callers:ApplyDamage&quot;)</text></g>
+      <g class="c2-2"><text x="588" y="334" class="mono" font-size="10.3" fill="#f2cc60" font-weight="600" text-anchor="start">-&gt; WaveRunner:114 · BossAI:209 [edit]</text></g>
+      <g class="c2-3"><text x="588" y="354" class="mono" font-size="10.3" fill="#f2cc60" font-weight="500" text-anchor="start">-&gt; TrapSystem:77  · TurretAI:51</text></g>
+      <g class="c2-4"><text x="588" y="374" class="mono" font-size="10.3" fill="#d2a8ff" font-weight="600" text-anchor="start">!RULE clamp raw &gt;= 0 pre-armor</text></g>
+      <g class="c2-5"><text x="588" y="394" class="mono" font-size="10.3" fill="#ffa198" font-weight="600" text-anchor="start">!BUG  boss crit shield overflow</text></g></g>
+    <g><g class="c3-0"><text x="588" y="294" class="mono" font-size="10.3" fill="#56d364" font-weight="700" text-anchor="start">$ py_exec (1 atomic round-trip)</text></g>
+      <g class="c3-1"><text x="588" y="314" class="mono" font-size="10.3" fill="#e6edf3" font-weight="400" text-anchor="start">apply_edits([</text></g>
+      <g class="c3-2"><text x="599" y="334" class="mono" font-size="10.3" fill="#a5d6ff" font-weight="400" text-anchor="start">{&quot;path&quot;: &quot;CombatService.luau&quot;, ...},</text></g>
+      <g class="c3-3"><text x="599" y="354" class="mono" font-size="10.3" fill="#a5d6ff" font-weight="400" text-anchor="start">{&quot;path&quot;: &quot;BossAI.luau&quot;, ...}</text></g>
+      <g class="c3-4"><text x="588" y="374" class="mono" font-size="10.3" fill="#e6edf3" font-weight="400" text-anchor="start">], verify=&quot;pytest -q&quot;)</text></g>
+      <g class="c3-5"><text x="588" y="394" class="mono" font-size="10.3" fill="#56d364" font-weight="700" text-anchor="start">[OK] 2 files patched · 26/26 passed</text></g></g>
+    <g><g class="c4-0"><text x="588" y="294" class="mono" font-size="10.3" fill="#8b949e" font-weight="600" text-anchor="start"># Full Run Comparison (same 306F repo)</text></g>
+      <g class="c4-1"><text x="588" y="314" class="mono" font-size="10.3" fill="#ffa198" font-weight="600" text-anchor="start">Baseline : 9 calls · 7 turns · 74.2k</text></g>
+      <g class="c4-2"><text x="588" y="334" class="mono" font-size="10.3" fill="#7ee787" font-weight="700" text-anchor="start">CodeMode : 2 calls · 4 turns · 42.9k</text></g>
+      <g class="c4-3"><text x="588" y="354" class="mono" font-size="10.3" fill="#8b949e" font-weight="500" text-anchor="start"># Security &amp; Scope Boundary:</text></g>
+      <g class="c4-4"><text x="588" y="374" class="mono" font-size="10.3" fill="#79c0ff" font-weight="600" text-anchor="start">cm_read  : 100% static · Plan-safe</text></g>
+      <g class="c4-5"><text x="588" y="394" class="mono" font-size="10.3" fill="#d2a8ff" font-weight="600" text-anchor="start">py_exec  : disable via --readonly</text></g></g>
+  </g>
+
+  <!-- 4. PERSISTENT LIVE TELEMETRY BARS (y=420..502) -->
+  <rect x="578" y="420" width="356" height="82" rx="8" fill="#0d1219" stroke="#21262d" stroke-width="1.0"/>
+
+  <!-- Quota Bar -->
+  <text x="590" y="437" class="sans" font-size="9.2" fill="#8b949e" font-weight="700" text-anchor="start">BILLABLE QUOTA (vs 74.2k baseline)</text>
+  <g class="s1-raw"><text x="922" y="437" class="mono" font-size="9.3" fill="#ffa198" font-weight="700" text-anchor="end">74.2k tok · 9 calls</text></g>
+  <g class="s1-pruned-hud"><text x="922" y="437" class="mono" font-size="9.3" fill="#79c0ff" font-weight="700" text-anchor="end">14.8k tok · 1 call</text></g>
+  <g class="st2"><text x="922" y="437" class="mono" font-size="9.3" fill="#f2cc60" font-weight="700" text-anchor="end">28.4k tok · 1 call</text></g>
+  <g class="st3"><text x="922" y="437" class="mono" font-size="9.3" fill="#56d364" font-weight="700" text-anchor="end">42.9k tok (-42.1%)</text></g>
+  <g class="st4"><text x="922" y="437" class="mono" font-size="9.3" fill="#56d364" font-weight="700" text-anchor="end">42.9k tok (-42.1%)</text></g>
+  <rect x="590" y="444" width="332" height="8.5" rx="4.2" fill="#161c26" stroke="#262c36" stroke-width="0.8"/>
+  <g transform="translate(590, 444)">
+    <rect class="quota-fill" x="0" y="0" width="332" height="8.5" rx="4.2" fill="#f85149"/>
+  </g>
+  <line x1="895" y1="441" x2="895" y2="455" stroke="#f85149" stroke-width="1.3" stroke-dasharray="2,2" opacity="0.75"/>
+
+  <!-- Payload Cap Bar -->
+  <text x="590" y="474" class="sans" font-size="9.2" fill="#8b949e" font-weight="700" text-anchor="start">PAYLOAD CAP (&lt;= 8.8 KB · ZERO SPILLS)</text>
+  <g class="s1-raw"><text x="922" y="474" class="mono" font-size="9.3" fill="#f85149" font-weight="700" text-anchor="end">OVERFLOW · disk spill!</text></g>
+  <g class="s1-pruned-hud"><text x="922" y="474" class="mono" font-size="9.3" fill="#79c0ff" font-weight="700" text-anchor="end">8.59 KB · 0 spills</text></g>
+  <g class="st2"><text x="922" y="474" class="mono" font-size="9.3" fill="#f2cc60" font-weight="700" text-anchor="end">3.18 KB · 0 spills</text></g>
+  <g class="st3"><text x="922" y="474" class="mono" font-size="9.3" fill="#56d364" font-weight="700" text-anchor="end">1.84 KB · 0 spills</text></g>
+  <g class="st4"><text x="922" y="474" class="mono" font-size="9.3" fill="#56d364" font-weight="700" text-anchor="end">1.84 KB · 0 spills</text></g>
+  <rect x="590" y="481" width="332" height="8.5" rx="4.2" fill="#161c26" stroke="#262c36" stroke-width="0.8"/>
+  <g transform="translate(590, 481)">
+    <rect class="cap-fill" x="0" y="0" width="332" height="8.5" rx="4.2" fill="#f85149"/>
+  </g>
+
+  <!-- ================================================================== -->
+  <!-- FULL-WIDTH PLAIN-ENGLISH STORY CAPTION STRIP (y=522..558)          -->
+  <!-- ================================================================== -->
+  <g class="st1">
+    <rect x="16" y="522" width="928" height="36" rx="8" fill="#0e1d2b" stroke="#38bdf8" stroke-width="1.2"/>
+    <circle cx="34" cy="540" r="4" fill="#38bdf8"/>
+    <text x="48" y="544" class="sans" font-size="11.1" fill="#a5d6ff" font-weight="600" text-anchor="start">1. AFTER YOUR PROMPT: AI calls read-only cm_read(op=&quot;map&quot;) — MemIR folds 292 junk files &amp; pinpoints hot symbol ApplyDamage in 141ms.</text>
+  </g>
+  <g class="st2">
+    <rect x="16" y="522" width="928" height="36" rx="8" fill="#221a0d" stroke="#d29922" stroke-width="1.2"/>
+    <circle cx="34" cy="540" r="4" fill="#f2cc60"/>
+    <text x="48" y="544" class="sans" font-size="11.1" fill="#f2cc60" font-weight="600" text-anchor="start">2. DEEP DIVE: AI zooms into ApplyDamage via cm_read(callers:) — instantly mapping all 4 callers, 2 callees, and saved !RULE / !BUG memory.</text>
+  </g>
+  <g class="st3">
+    <rect x="16" y="522" width="928" height="36" rx="8" fill="#0d251b" stroke="#3fb950" stroke-width="1.2"/>
+    <circle cx="34" cy="540" r="4" fill="#56d364"/>
+    <text x="48" y="544" class="sans" font-size="11.1" fill="#7ee787" font-weight="600" text-anchor="start">3. ATOMIC FIX + VERIFY: AI invokes py_exec once to patch CombatService + BossAI, save undo snapshot, and pass 26/26 tests automatically.</text>
+  </g>
+  <g class="st4">
+    <rect x="16" y="522" width="928" height="36" rx="8" fill="#0e291d" stroke="#56d364" stroke-width="1.3"/>
+    <circle cx="34" cy="540" r="4" fill="#56d364"/>
+    <text x="48" y="544" class="sans" font-size="11.1" fill="#7ee787" font-weight="700" text-anchor="start">4. DONE: AI replies with verified fix in 2 tool calls instead of 9 (-68% calls · -42.1% token quota · 0 disk spills · 0 external dependencies).</text>
+  </g>
+
+  <!-- Bottom Chrome Footer -->
+  <path d="M 1 566 L 959 566 L 959 588 Q 959 599 948 599 L 12 599 Q 1 599 1 588 Z" fill="#131820"/>
+  <line x1="0" y1="566" x2="960" y2="566" stroke="#262c36"/>
+  <text x="20" y="587" class="mono" font-size="10.5" fill="#8b949e" font-weight="400" text-anchor="start">github.com/memir-dev/CodeModeAgy · Zero-Dependency MCP Server (Python 3.8+ stdlib)</text>
+  <text x="940" y="587" class="sans" font-size="10.8" fill="#58a6ff" font-weight="600" text-anchor="end">Antigravity · Claude Code · Cursor · Codex</text>
 </svg>
