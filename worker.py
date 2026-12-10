@@ -29,6 +29,486 @@ _BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if _BASE_DIR not in sys.path:
     sys.path.insert(0, _BASE_DIR)
 
+_SANDBOX_ENABLED = os.environ.get("CODEMODE_SANDBOX") == "1"
+_SANDBOX_ROOT = (
+    os.path.realpath(
+        os.path.abspath(
+            os.environ.get("CODEMODE_SANDBOX_ROOT")
+            or os.environ.get("CODEMODE_WORKSPACE_ROOT")
+            or os.getcwd()
+        )
+    )
+    if _SANDBOX_ENABLED
+    else ""
+)
+
+
+def _build_stdlib_prefixes():
+    roots = {os.path.normcase(os.path.dirname(os.path.abspath(os.__file__)))}
+    for fn in (getattr(site, "getsitepackages", None), getattr(site, "getusersitepackages", None)):
+        if fn is None:
+            continue
+        try:
+            res = fn()
+            items = [res] if isinstance(res, str) else list(res)
+            for p in items:
+                if p:
+                    roots.add(os.path.normcase(os.path.abspath(p)))
+        except Exception:
+            pass
+    return tuple(sorted(roots))
+
+
+_STDLIB_PREFIXES = _build_stdlib_prefixes()
+
+
+def _install_sandbox_audit_hook(sandbox_root):
+    """Install irreversible CPython sys.addaudithook BEFORE importing helpers or user code.
+
+    Uses ONLY captured C primitives (`nt`/`posix` builtins) and pure str/tuple ops inside an
+    immutable closure — zero calls to `ntpath`, `posixpath`, `os.path`, or mutable `builtins`
+    so monkey-patching `os.path.*`, `builtins.len`, `builtins.any`, or `cm_helpers` cannot
+    bypass or weaken path/import/network/subprocess enforcement.
+    """
+    _is_nt = os.name == "nt"
+    _os_sep = "\\" if _is_nt else "/"
+    _isinstance = isinstance
+    _str = str
+    _bytes = bytes
+    _int = int
+    _len = len
+    _any = any
+    _reversed = reversed
+    _range = range
+    _getattr = getattr
+    _PermErr = PermissionError
+    _OSErr = OSError
+    _FNFErr = FileNotFoundError
+    _Exc = Exception
+    _S_IFMT = 0o170000
+    _S_IFLNK = 0o120000
+    _S_IFDIR = 0o040000
+    _O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+    _O_WRITE_MASK = (
+        getattr(os, "O_WRONLY", 1)
+        | getattr(os, "O_RDWR", 2)
+        | getattr(os, "O_CREAT", 0)
+        | getattr(os, "O_TRUNC", 0)
+        | getattr(os, "O_APPEND", 0)
+    )
+    _fs_enc = sys.getfilesystemencoding() or "utf-8"
+
+    if _is_nt:
+        import nt as _c_os
+        _c_getfull = _c_os._getfullpathname
+        _c_getfinal = _c_os._getfinalpathname
+        _c_lstat = _c_os.lstat
+        _c_stat = _c_os.stat
+        _c_getcwd = _c_os.getcwd
+    else:
+        import posix as _c_os
+        _c_lstat = _c_os.lstat
+        _c_stat = _c_os.stat
+        _c_readlink = _c_os.readlink
+        _c_getcwd = _c_os.getcwd
+
+    def _strip_win_extended(p):
+        if p.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + p[8:]
+        if p.startswith("\\\\?\\"):
+            return p[4:]
+        return p
+
+    def _c_raw_abs(path_s):
+        """Return absolute path WITHOUT lexically collapsing '..' on POSIX (so symlinks expand before '..')."""
+        if _is_nt:
+            return _strip_win_extended(_c_getfull(path_s))
+        if path_s.startswith("/"):
+            return path_s
+        cwd_s = _c_getcwd()
+        return (cwd_s.rstrip("/") + "/" + path_s) if cwd_s != "/" else ("/" + path_s)
+
+    def _c_abs(path_s):
+        if _is_nt:
+            return _strip_win_extended(_c_getfull(path_s))
+        raw_s = _c_raw_abs(path_s)
+        parts = []
+        for seg in raw_s.split("/"):
+            if not seg or seg == ".":
+                continue
+            if seg == "..":
+                if parts:
+                    parts.pop()
+            else:
+                parts.append(seg)
+        return "/" + "/".join(parts)
+
+    def _c_real(raw_abs_p):
+        if _is_nt:
+            try:
+                return _strip_win_extended(_c_getfinal(raw_abs_p))
+            except _OSErr:
+                pass
+            # Walk up only through genuinely non-existent trailing segments; fail closed on dangling junctions
+            cur = raw_abs_p.rstrip("\\/")
+            tail = []
+            while True:
+                if not cur or (_len(cur) == 2 and cur[1] == ":"):
+                    break
+                try:
+                    _c_lstat(cur)
+                    break
+                except _FNFErr:
+                    idx = cur.rfind("\\")
+                    idx2 = cur.rfind("/")
+                    cut = idx if idx > idx2 else idx2
+                    if cut <= 0:
+                        break
+                    tail.append(cur[cut + 1 :])
+                    cur = cur[:cut]
+                    if _len(cur) == 2 and cur[1] == ":":
+                        cur = cur + "\\"
+                        break
+                except _OSErr:
+                    raise _PermErr("[sandbox] Blocked unresolvable path: %s" % raw_abs_p)
+            try:
+                base_real = _strip_win_extended(_c_getfinal(cur))
+            except _OSErr:
+                raise _PermErr("[sandbox] Blocked dangling symlink or junction: %s" % raw_abs_p)
+            res = base_real.rstrip("\\")
+            for seg in _reversed(tail):
+                res = res + "\\" + seg
+            return res
+
+        # POSIX pure-C iterative symlink resolver (max 40 hops) — expands symlinks BEFORE evaluating '..'
+        cur_p = raw_abs_p
+        for _ in _range(40):
+            segs = [s for s in cur_p.split("/") if s and s != "."]
+            resolved = ""
+            expanded = False
+            i = 0
+            n = _len(segs)
+            while i < n:
+                seg = segs[i]
+                if seg == "..":
+                    cut = resolved.rfind("/")
+                    resolved = resolved[:cut] if cut > 0 else ""
+                    i += 1
+                    continue
+                cand = resolved + "/" + seg
+                try:
+                    st = _c_lstat(cand)
+                except _FNFErr:
+                    # Non-existent tail: append remaining lexical segments
+                    resolved = cand
+                    i += 1
+                    while i < n:
+                        s2 = segs[i]
+                        if s2 == "..":
+                            cut = resolved.rfind("/")
+                            resolved = resolved[:cut] if cut > 0 else ""
+                        elif s2 and s2 != ".":
+                            resolved = resolved + "/" + s2
+                        i += 1
+                    break
+                except _OSErr:
+                    raise _PermErr("[sandbox] Blocked unresolvable path: %s" % raw_abs_p)
+                if (st.st_mode & _S_IFMT) == _S_IFLNK:
+                    try:
+                        link_tgt = _c_readlink(cand)
+                    except _OSErr:
+                        raise _PermErr("[sandbox] Blocked unreadable symlink: %s" % raw_abs_p)
+                    rest = "/".join(segs[i + 1 :])
+                    if link_tgt.startswith("/"):
+                        cur_p = link_tgt + (("/" + rest) if rest else "")
+                    else:
+                        base_dir = resolved if resolved else "/"
+                        cur_p = base_dir.rstrip("/") + "/" + link_tgt + (("/" + rest) if rest else "")
+                    expanded = True
+                    break
+                resolved = cand
+                i += 1
+            if not expanded:
+                return resolved or "/"
+        raise _PermErr("[sandbox] Blocked symlink loop: %s" % raw_abs_p)
+
+    def _norm_cmp(p):
+        if _is_nt:
+            return p.replace("/", "\\").lower().rstrip("\\")
+        return p.rstrip("/") or "/"
+
+    def _is_under_c(cand_p, base_norm):
+        cn = _norm_cmp(cand_p)
+        if cn == base_norm:
+            return True
+        if base_norm == "/":
+            return cn.startswith("/")
+        return cn.startswith(base_norm + _os_sep)
+
+    root_real = _c_real(_c_raw_abs(sandbox_root))
+    root_norm = _norm_cmp(root_real)
+
+    ro_dirs_set = set()
+    for p in (
+        sys.prefix,
+        sys.base_prefix,
+        sys.exec_prefix,
+        sys.base_exec_prefix,
+        os.path.dirname(os.path.abspath(os.__file__)),
+        _BASE_DIR,
+    ) + _STDLIB_PREFIXES:
+        if p:
+            try:
+                ro_dirs_set.add(_norm_cmp(_c_real(_c_raw_abs(p))))
+            except _Exc:
+                pass
+    ro_runtime_norms = tuple(sorted(ro_dirs_set))
+
+    sens_dirs = frozenset({".ssh", ".gnupg", ".aws", ".kube"})
+    sens_exact = frozenset({
+        ".env", ".npmrc", ".pypirc", ".netrc", "_netrc", ".htpasswd", ".pgpass",
+        ".my.cnf", ".git-credentials", ".dockerconfigjson",
+        "id_rsa", "id_ed25519", "id_ecdsa", "id_dsa", "master.key",
+        "credentials.json", "client_secret.json", "service_account.json",
+        "service-account.json", "secrets.json", "secrets.yaml", "secrets.yml",
+        "secrets.toml", "secrets.ini", "credentials.yml.enc",
+    })
+    safe_env_sfx = (".example", ".sample", ".template", ".dist", ".defaults", ".schema", ".spec", ".md", ".txt")
+    sens_exts = frozenset({".pem", ".key", ".p12", ".pfx", ".jks", ".keystore", ".kdbx", ".ovpn", ".ppk"})
+    blocked_env_prefixes = ("CODEMODE_", "MEMIR_", "CODE_MODE_", "PYTHON", "LD_", "DYLD_", "PATH")
+
+    blocked_modules = frozenset({
+        "_imp", "_winapi", "_posixsubprocess", "subprocess", "ctypes", "_ctypes",
+        "cffi", "_cffi_backend", "_socket", "socket", "winreg", "msvcrt",
+        "pty", "fcntl", "_multiprocessing", "multiprocessing",
+        "_sqlite3", "sqlite3", "webbrowser", "http", "urllib",
+        "ftplib", "smtplib", "poplib", "imaplib", "nntplib", "telnetlib",
+        "ssl", "_ssl", "asyncio", "_overlapped", "select", "selectors",
+        "mmap", "resource", "signal",
+    })
+    blocked_exact_events = frozenset({
+        "subprocess.Popen",
+        "os.system",
+        "os.popen",
+        "os.spawn",
+        "os.exec",
+        "os.posix_spawn",
+        "os.fork",
+        "os.forkpty",
+        "pty.spawn",
+        "os.startfile",
+        "os.kill",
+        "os.killpg",
+        "os.add_dll_directory",
+        "os.symlink",
+        "os.link",
+        "mmap.__new__",
+    })
+    blocked_prefixes = (
+        "socket.",
+        "urllib.",
+        "http.client.",
+        "ftplib.",
+        "smtplib.",
+        "poplib.",
+        "imaplib.",
+        "nntplib.",
+        "telnetlib.",
+        "webbrowser.",
+        "winreg.",
+        "ctypes.",
+        "cffi.",
+        "fcntl.",
+        "sqlite3.",
+    )
+    read_dir_events = frozenset({"os.listdir", "os.scandir", "glob.glob", "pathlib.Path.glob", "pathlib.Path.rglob"})
+    single_write_events = frozenset({
+        "os.remove", "os.unlink", "os.rmdir", "os.mkdir", "os.chmod",
+        "os.chown", "os.truncate", "os.utime", "os.chflags", "os.lchflags",
+        "os.setxattr", "os.removexattr", "shutil.rmtree",
+    })
+    read_meta_events = frozenset({"os.getxattr", "os.listxattr"})
+    dual_write_events = frozenset({"os.rename", "os.replace", "shutil.copyfile", "shutil.move"})
+
+    def _is_git_or_secret(path_s):
+        norm = path_s.replace("\\", "/").lower()
+        segs = [s.rstrip(". ") if _is_nt else s for s in norm.split("/") if s]
+        for s in segs:
+            if s == ".git" or s in sens_dirs:
+                return True
+        if not segs:
+            return False
+        base = segs[-1]
+        if base in sens_exact:
+            return True
+        if base.startswith(".env."):
+            for sfx in safe_env_sfx:
+                if base.endswith(sfx):
+                    return False
+            return True
+        dot = base.rfind(".")
+        if dot > 0 and base[dot:] in sens_exts:
+            return True
+        if base.endswith(".json") and (
+            base.startswith("client_secret")
+            or base.startswith("client-secret")
+            or base.startswith("service-account")
+            or base.startswith("service_account")
+        ):
+            return True
+        return False
+
+    def _decode_path_strict(raw_p):
+        if raw_p is None:
+            return _c_getcwd()
+        if _isinstance(raw_p, _str):
+            return raw_p
+        if _isinstance(raw_p, _bytes):
+            try:
+                return raw_p.decode(_fs_enc, "surrogateescape")
+            except _Exc:
+                raise _PermErr("[sandbox] Blocked non-decodable bytes path.")
+        if _isinstance(raw_p, _int):
+            raise _PermErr("[sandbox] Blocked file-descriptor path operation in --sandbox mode.")
+        fsp = _getattr(raw_p, "__fspath__", None)
+        if fsp is not None:
+            try:
+                val = fsp()
+                if _isinstance(val, _str):
+                    return val
+                if _isinstance(val, _bytes):
+                    return val.decode(_fs_enc, "surrogateescape")
+            except _Exc:
+                pass
+        raise _PermErr("[sandbox] Blocked unsupported path object in --sandbox mode.")
+
+    def _check_path(raw_p, allow_runtime_read=False, label="access", reject_dir=False):
+        path_s = _decode_path_strict(raw_p)
+        if "\x00" in path_s:
+            raise _PermErr("[sandbox] Blocked NUL byte in path.")
+        if _is_nt:
+            # Reject Windows ADS (colon anywhere after optional drive prefix like C:)
+            check_ads = path_s[2:] if (_len(path_s) >= 2 and path_s[1] == ":") else path_s
+            if ":" in check_ads:
+                raise _PermErr("[sandbox] Blocked alternate data stream syntax in path: %s" % path_s)
+        raw_abs = _c_raw_abs(path_s)
+        abs_p = _c_abs(path_s)
+        real_p = _c_real(raw_abs)
+        if reject_dir:
+            try:
+                st = _c_stat(real_p)
+                if (st.st_mode & _S_IFMT) == _S_IFDIR:
+                    raise _PermErr("[sandbox] Blocked opening directory file descriptor in --sandbox mode: %s" % path_s)
+            except _PermErr:
+                raise
+            except _OSErr:
+                pass
+        if _is_git_or_secret(raw_abs) or _is_git_or_secret(abs_p) or _is_git_or_secret(real_p):
+            raise _PermErr("[sandbox] Blocked %s to .git or sensitive secret path: %s" % (label, path_s))
+        if _is_under_c(abs_p, root_norm) and _is_under_c(real_p, root_norm):
+            return
+        if allow_runtime_read:
+            for rt in ro_runtime_norms:
+                if _is_under_c(real_p, rt):
+                    return
+        raise _PermErr("[sandbox] Blocked %s outside workspace root (%s): %s" % (label, root_real, path_s))
+
+    def _hook(event, args):
+        if event == "import":
+            if _len(args) > 0:
+                mod = args[0]
+                if _isinstance(mod, _str):
+                    top = mod.split(".", 1)[0]
+                    if mod in blocked_modules or top in blocked_modules:
+                        raise _PermErr("[sandbox] Blocked import of '%s' in --sandbox mode." % mod)
+            return
+        if event in blocked_exact_events or event.startswith(blocked_prefixes):
+            raise _PermErr("[sandbox] Blocked %s in --sandbox mode (network, subprocess, sqlite, symlinks & FFI disabled)." % event)
+        if event in ("os.putenv", "os.unsetenv"):
+            if _len(args) > 0:
+                k = args[0].decode("utf-8", "replace") if _isinstance(args[0], _bytes) else _str(args[0])
+                ku = k.upper()
+                for pref in blocked_env_prefixes:
+                    if ku == pref or ku.startswith(pref):
+                        raise _PermErr("[sandbox] Blocked modifying protected environment variable: %s" % k)
+            return
+        if event == "open":
+            n_args = _len(args)
+            path_arg = args[0] if n_args > 0 else None
+            mode_arg = args[1] if n_args > 1 else None
+            flags_arg = args[2] if n_args > 2 else None
+            if _isinstance(path_arg, _int):
+                # Allow io.open(fd, mode) only when mode_arg is a string (e.g. os.fdopen after mkstemp);
+                # reject raw os.open int paths (mode_arg is None).
+                if not _isinstance(mode_arg, _str):
+                    raise _PermErr("[sandbox] Blocked raw fd open in --sandbox mode.")
+                return
+            is_raw_os_open = mode_arg is None
+            if is_raw_os_open and _O_DIRECTORY and _isinstance(flags_arg, _int) and (flags_arg & _O_DIRECTORY):
+                raise _PermErr("[sandbox] Blocked O_DIRECTORY open in --sandbox mode.")
+            is_write = False
+            if _isinstance(mode_arg, _str):
+                for ch in ("w", "a", "x", "+"):
+                    if ch in mode_arg:
+                        is_write = True
+                        break
+            if _isinstance(flags_arg, _int) and (flags_arg & _O_WRITE_MASK):
+                is_write = True
+            _check_path(
+                path_arg,
+                allow_runtime_read=(not is_write),
+                label=("write" if is_write else "read"),
+                reject_dir=is_raw_os_open,
+            )
+            return
+        if event == "os.chdir":
+            _check_path(args[0] if _len(args) > 0 else None, allow_runtime_read=False, label="chdir")
+            return
+        if event in read_dir_events:
+            _check_path(args[0] if _len(args) > 0 else None, allow_runtime_read=True, label=event)
+            return
+        if event in read_meta_events:
+            _check_path(args[0] if _len(args) > 0 else None, allow_runtime_read=True, label=event)
+            return
+        if event in single_write_events:
+            _check_path(args[0] if _len(args) > 0 else None, allow_runtime_read=False, label=event)
+            return
+        if event in dual_write_events:
+            n_args = _len(args)
+            if n_args > 0:
+                _check_path(args[0], allow_runtime_read=False, label=event)
+            if n_args > 1:
+                _check_path(args[1], allow_runtime_read=False, label=event)
+            return
+
+    # Evict any dangerous C modules preloaded by site/importlib and scrub dangling refs before locking imports.
+    # Pop '_imp' from sys.modules so user code cannot import it, while keeping _frozen_importlib._imp intact for stdlib imports.
+    no_scrub_modules = frozenset({"_imp"})
+    evicted_ids = set()
+    for _m in tuple(sys.modules.keys()):
+        _top = _m.split(".", 1)[0]
+        if _m in blocked_modules or _top in blocked_modules:
+            _obj = sys.modules.pop(_m, None)
+            if _obj is not None and _m not in no_scrub_modules:
+                evicted_ids.add(id(_obj))
+    if evicted_ids:
+        for _mod in tuple(sys.modules.values()):
+            _md = getattr(_mod, "__dict__", None)
+            if not _isinstance(_md, dict):
+                continue
+            for _k, _v in tuple(_md.items()):
+                if id(_v) in evicted_ids:
+                    try:
+                        _md[_k] = None
+                    except _Exc:
+                        pass
+
+    sys.addaudithook(_hook)
+
+
+if _SANDBOX_ENABLED:
+    _install_sandbox_audit_hook(_SANDBOX_ROOT)
+
 import cm_helpers
 
 sys.stdout.reconfigure(encoding="utf-8", newline="\n")
@@ -64,6 +544,8 @@ except OSError:
 def _hot_reload_helpers_if_updated(reloaded):
     """Hot-reload `cm_helpers.py` in-place when updated on disk without losing user RAM state."""
     global cm_helpers, _HELPERS_MTIME
+    if _SANDBOX_ENABLED:
+        return
     if not os.path.isfile(_HELPERS_PATH):
         return
     try:
@@ -88,23 +570,6 @@ def _hot_reload_helpers_if_updated(reloaded):
     reloaded.append("cm_helpers")
 
 
-def _build_stdlib_prefixes():
-    roots = {os.path.normcase(os.path.dirname(os.path.abspath(os.__file__)))}
-    for fn in (getattr(site, "getsitepackages", None), getattr(site, "getusersitepackages", None)):
-        if fn is None:
-            continue
-        try:
-            res = fn()
-            items = [res] if isinstance(res, str) else list(res)
-            for p in items:
-                if p:
-                    roots.add(os.path.normcase(os.path.abspath(p)))
-        except Exception:
-            pass
-    return tuple(sorted(roots))
-
-
-_STDLIB_PREFIXES = _build_stdlib_prefixes()
 _MOD_MTIMES = {}
 
 

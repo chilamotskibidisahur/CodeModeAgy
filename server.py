@@ -40,24 +40,66 @@ DEFAULT_PROTOCOL = "2025-06-18"
 VALID_SERVER_MODES = ("split", "readonly", "minimal")
 
 
-def _parse_server_mode(argv):
-    mode = (os.environ.get("CODEMODE_MODE") or "split").strip().lower()
+def _is_http_transport(argv):
+    return "--http" in argv[1:] or (os.environ.get("CODEMODE_TRANSPORT") or "").strip().lower() == "http"
+
+
+def _parse_server_mode_and_sandbox(argv):
+    is_http = _is_http_transport(argv)
+    env_mode = (os.environ.get("CODEMODE_MODE") or "").strip().lower()
+    sandbox = (os.environ.get("CODEMODE_SANDBOX") or "").strip() == "1"
+    if env_mode == "sandbox":
+        sandbox = True
+        env_mode = "split"
+    # On --http, ignore inherited CODEMODE_MODE=split|minimal unless explicitly allowed, so --http defaults safely to --readonly.
+    if is_http and env_mode in ("split", "minimal") and not sandbox and os.environ.get("CODEMODE_HTTP_ALLOW_UNSANDBOXED_SPLIT") != "1":
+        env_mode = ""
+    explicit_mode = bool(env_mode)
+    mode = env_mode or ("readonly" if is_http else "split")
+    if sandbox and not explicit_mode:
+        mode = "split"
     i = 1
     while i < len(argv):
         a = argv[i]
         if a == "--readonly":
             mode = "readonly"
+            sandbox = False
+            explicit_mode = True
         elif a == "--minimal":
             mode = "minimal"
+            explicit_mode = True
         elif a == "--split":
             mode = "split"
+            explicit_mode = True
+        elif a == "--sandbox":
+            sandbox = True
+            if not explicit_mode or mode == "readonly":
+                mode = "split"
         elif a == "--mode" and i + 1 < len(argv):
-            mode = argv[i + 1].strip().lower()
+            val = argv[i + 1].strip().lower()
+            if val == "sandbox":
+                sandbox = True
+                mode = "split"
+            else:
+                mode = val
+                if val == "readonly":
+                    sandbox = False
+            explicit_mode = True
             i += 1
         elif a.startswith("--mode="):
-            mode = a.split("=", 1)[1].strip().lower()
+            val = a.split("=", 1)[1].strip().lower()
+            if val == "sandbox":
+                sandbox = True
+                mode = "split"
+            else:
+                mode = val
+                if val == "readonly":
+                    sandbox = False
+            explicit_mode = True
         i += 1
-    return mode if mode in VALID_SERVER_MODES else "split"
+    if mode not in VALID_SERVER_MODES:
+        mode = "readonly" if is_http else "split"
+    return mode, sandbox
 
 
 def _parse_workspace_root(argv):
@@ -93,8 +135,11 @@ def _parse_workspace_root(argv):
     return resolved
 
 
-SERVER_MODE = _parse_server_mode(sys.argv)
+SERVER_MODE, SANDBOX_MODE = _parse_server_mode_and_sandbox(sys.argv)
 WORKSPACE_ROOT = _parse_workspace_root(sys.argv)
+if SANDBOX_MODE and not WORKSPACE_ROOT:
+    # Freeze an immutable sandbox root at startup — NEVER derive sandbox_root from caller-controlled cwd!
+    WORKSPACE_ROOT = os.path.realpath(os.path.abspath(os.getcwd()))
 
 
 def _validate_workspace_cwd(raw_cwd):
@@ -181,9 +226,17 @@ class Worker:
             self._stderr_tail.clear()
         env = os.environ.copy()
         env["PYTHONUTF8"] = "1"
+        worker_cwd = self.last_cwd or WORKSPACE_ROOT or os.getcwd()
         if WORKSPACE_ROOT:
             env["CODEMODE_WORKSPACE_ROOT"] = WORKSPACE_ROOT
             env["CODE_MODE_ALLOW_OUTSIDE_CWD"] = "0"
+        if SANDBOX_MODE:
+            sandbox_root = WORKSPACE_ROOT
+            env["CODEMODE_SANDBOX"] = "1"
+            env["CODEMODE_SANDBOX_ROOT"] = sandbox_root
+            env["CODEMODE_WORKSPACE_ROOT"] = sandbox_root
+            env["CODE_MODE_ALLOW_OUTSIDE_CWD"] = "0"
+            env["CODEMODE_ALLOW_SECRETS"] = "0"
         popen_kw = {}
         if os.name != "nt":
             popen_kw["start_new_session"] = True
@@ -195,7 +248,7 @@ class Worker:
             text=True,
             encoding="utf-8",
             errors="replace",
-            cwd=self.last_cwd or WORKSPACE_ROOT or os.getcwd(),
+            cwd=worker_cwd,
             env=env,
             **popen_kw,
         )
@@ -494,21 +547,62 @@ def _detect_worktree_session_id(cwd):
     return "wt_" + digest
 
 
+def _detect_git_repo_root(path):
+    """Walk to filesystem root and return normalized Git repo root (or None if not inside a Git repo)."""
+    cur = os.path.realpath(os.path.abspath(path))
+    while True:
+        if os.path.exists(os.path.join(cur, ".git")):
+            return os.path.normcase(cur)
+        parent = os.path.dirname(cur)
+        if not parent or parent == cur:
+            break
+        cur = parent
+    return None
+
+
+def _detect_repo_session_id(repo_root):
+    base = os.path.basename(repo_root.rstrip("\\/")) or "repo"
+    clean = re.sub(r"[^A-Za-z0-9_-]+", "_", base).strip("_")[:18] or "repo"
+    digest = hashlib.sha1(os.path.normcase(repo_root).encode("utf-8", "replace")).hexdigest()[:6]
+    return ("repo_%s_%s" % (clean, digest))[:32]
+
+
 def _maybe_isolate_swarm_default(session, cwd):
-    """If another Swarm worker is actively executing inside 'default' on a different cwd,
-    auto-route this call into a deterministic worktree session to prevent blocking & state drift.
-    """
+    """Atomically auto-isolate colliding 'default' calls across concurrent Swarm worktrees OR distinct repos/dirs."""
     if session != "default" or not cwd:
         return session, None
     with WORKERS_LOCK:
         default_w = WORKERS.get("default")
-    if default_w is None or not default_w.lock.locked() or not default_w.last_cwd:
+        if default_w is None:
+            return session, None
+        prev_cwd = default_w.last_cwd
+        is_locked = default_w.lock.locked()
+        has_calls = default_w._has_user_calls
+    if not prev_cwd:
         return session, None
-    if os.path.normcase(os.path.abspath(cwd)) == os.path.normcase(os.path.abspath(default_w.last_cwd)):
+    abs_cwd = os.path.realpath(os.path.abspath(cwd))
+    abs_prev = os.path.realpath(os.path.abspath(prev_cwd))
+    if os.path.normcase(abs_cwd) == os.path.normcase(abs_prev):
         return session, None
-    iso = _detect_worktree_session_id(cwd)
-    note = "[swarm] auto-isolated concurrent worktree into session '%s' (pass session='%s' to persist RAM)." % (iso, iso)
-    return iso, note
+    if is_locked:
+        iso = _detect_worktree_session_id(cwd)
+        note = "[swarm] auto-isolated concurrent worktree into session '%s' (pass session='%s' to persist RAM)." % (iso, iso)
+        return iso, note
+    if os.environ.get("CODEMODE_AUTO_REPO_ISOLATE", "1") != "0" and has_calls:
+        prev_scope = _detect_git_repo_root(abs_prev) or os.path.normcase(abs_prev)
+        cur_scope = _detect_git_repo_root(abs_cwd) or os.path.normcase(abs_cwd)
+        if (
+            prev_scope != cur_scope
+            and not cm_helpers._is_subpath(abs_cwd, prev_scope)
+            and not cm_helpers._is_subpath(abs_prev, cur_scope)
+        ):
+            iso = _detect_repo_session_id(cur_scope)
+            note = (
+                "[repo] auto-isolated session '%s' for switched repository "
+                "(previous repo RAM preserved; pass session='%s' to pin explicitly)."
+            ) % (iso, iso)
+            return iso, note
+    return session, None
 
 
 def get_worker(session):
@@ -531,6 +625,14 @@ def get_worker(session):
     if evicted is not None:
         evicted.stop()
     return worker, None
+
+
+def stop_session_worker(session_name):
+    """Stop and remove a single named worker session (used on HTTP session DELETE/expiry)."""
+    with WORKERS_LOCK:
+        w = WORKERS.pop(session_name, None)
+    if w is not None:
+        w.stop()
 
 
 def stop_all_workers():
@@ -583,7 +685,7 @@ PY_EXEC_TOOL = {
         "title": "CodeModeAgy Python REPL",
         "readOnlyHint": False,
         "destructiveHint": True,
-        "openWorldHint": True,
+        "openWorldHint": (not SANDBOX_MODE),
     },
     "inputSchema": {
         "type": "object",
@@ -667,7 +769,7 @@ def _normalize_session(raw):
     return raw, None
 
 
-def do_py_exec(args):
+def do_py_exec(args, default_session=None):
     code = args.get("code") or ""
     if not isinstance(code, str) or not code.strip():
         return text_result("Missing required parameter 'code'.", True)
@@ -679,12 +781,23 @@ def do_py_exec(args):
         _remember_workspace_cwd(cwd)
     elif WORKSPACE_ROOT:
         cwd = WORKSPACE_ROOT
-    session, err = _normalize_session(args.get("session"))
+    raw_sess = args.get("session")
+    if default_session and (not raw_sess or raw_sess == "default"):
+        session, err = _normalize_session(default_session)
+    elif default_session and raw_sess:
+        # Validate raw_sess first, then namespace under full default_session prefix (zero cross-client overlap)
+        clean_sub, err = _normalize_session(raw_sess)
+        if not err:
+            sub_part = clean_sub[: max(1, 31 - len(default_session))]
+            session, err = _normalize_session("%s_%s" % (default_session, sub_part))
+        else:
+            session = None
+    else:
+        session, err = _normalize_session(raw_sess)
     if err:
         return text_result(err, True)
-    session_arg = args.get("session")
     swarm_note = None
-    if not session_arg or session_arg == "default":
+    if not default_session and (not raw_sess or raw_sess == "default"):
         session, swarm_note = _maybe_isolate_swarm_default(session, cwd)
     try:
         timeout = float(args.get("timeout") or 60)
@@ -727,8 +840,32 @@ def do_py_exec(args):
     return text_result("\n".join(parts), is_error)
 
 
-def do_py_reset(args):
+def do_py_reset(args, default_session=None):
     raw = args.get("session")
+    if default_session:
+        # HTTP clients may only reset their own session-scoped workers
+        prefix = default_session + "_"
+        if raw == "*":
+            to_stop = []
+            with WORKERS_LOCK:
+                for k in list(WORKERS.keys()):
+                    if k == default_session or k.startswith(prefix):
+                        to_stop.append(WORKERS.pop(k))
+            for w in to_stop:
+                w.stop()
+            return text_result("HTTP session Python workers reset.")
+        if not raw or raw == "default":
+            stop_session_worker(default_session)
+            return text_result("Python session 'default' reset.")
+        clean_sub, err = _normalize_session(raw)
+        if err:
+            return text_result(err, True)
+        sub_part = clean_sub[: max(1, 31 - len(default_session))]
+        session, err = _normalize_session("%s_%s" % (default_session, sub_part))
+        if err:
+            return text_result(err, True)
+        stop_session_worker(session)
+        return text_result("Python session '%s' reset." % raw)
     if raw == "*":
         stop_all_workers()
         return text_result("All Python sessions reset.")
@@ -1047,7 +1184,7 @@ def do_cm_read(args):
         return text_result("cm_read(%s) error: %s" % (op, exc), True)
 
 
-def handle_call(name, args):
+def handle_call(name, args, default_session=None):
     if name == "cm_read":
         if SERVER_MODE == "minimal":
             return text_result("Tool 'cm_read' is disabled in --minimal mode.", True)
@@ -1055,11 +1192,11 @@ def handle_call(name, args):
     if name == "py_exec":
         if SERVER_MODE == "readonly":
             return text_result("Tool 'py_exec' is disabled in --readonly mode (use cm_read).", True)
-        return do_py_exec(args)
+        return do_py_exec(args, default_session=default_session)
     if name == "py_reset":
         if SERVER_MODE == "readonly":
             return text_result("Tool 'py_reset' is disabled in --readonly mode.", True)
-        return do_py_reset(args)
+        return do_py_reset(args, default_session=default_session)
     return text_result("Unknown tool '%s'." % name, True)
 
 
@@ -1070,7 +1207,7 @@ def send(message):
         sys.stdout.flush()
 
 
-def handle_request(req):
+def handle_request(req, default_session=None):
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
@@ -1085,10 +1222,10 @@ def handle_request(req):
                 "capabilities": {"tools": {"listChanged": False}},
                 "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
                 "instructions": (
-                    "CodeModeAgy v1.1.2 (%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
+                    "CodeModeAgy v1.1.2 (%s%s mode): use cm_read (static read-only, zero exec) for map/search/outline/slices/diff "
                     "and Plan Mode; use py_exec for multi-file apply_edits + verify, .venv run_checks, and stateful RAM analysis "
                     "(keep 1-2 small <=800-line reads on built-in read_file). Output enforces a shared 8800B inline cap."
-                    % SERVER_MODE
+                    % (SERVER_MODE, "+sandbox" if SANDBOX_MODE else "")
                 ),
             },
         }
@@ -1101,7 +1238,7 @@ def handle_request(req):
         args = params.get("arguments") or {}
         if not isinstance(args, dict):
             args = {}
-        return {"jsonrpc": "2.0", "id": req_id, "result": handle_call(name, args)}
+        return {"jsonrpc": "2.0", "id": req_id, "result": handle_call(name, args, default_session=default_session)}
     if method in ("resources/list", "resources/templates/list"):
         return {"jsonrpc": "2.0", "id": req_id, "result": {"resources": []}}
     if method == "prompts/list":
@@ -1130,6 +1267,10 @@ def _dispatch(message):
 
 
 def main():
+    if _is_http_transport(sys.argv):
+        import http_server  # noqa: E402
+        http_server.run_from_cli(sys.argv)
+        return
     active_threads = []
     try:
         for raw in sys.stdin:

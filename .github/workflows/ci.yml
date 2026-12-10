@@ -37,6 +37,9 @@ jobs:
       - name: Run MemIR v1.1 unit, translator & MCP test suite
         run: python -u tests/test_memir.py
 
+      - name: Run Remote Streamable HTTP & Sandbox MCP test suite
+        run: python -u tests/test_http_mcp.py
+
       - name: Verify installer & doctor health check
         run: |
           python -u install_antigravity.py --write

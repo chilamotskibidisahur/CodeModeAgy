@@ -74,7 +74,30 @@ git clone https://github.com/memir-dev/CodeModeAgy.git
 }
 ```
 
-*(Add `"--readonly"` in `args` to physically disable `py_exec` and expose only static `cm_read`; omit `"--workspace-root"` if you work across multiple repositories. See [PRIVACY.md](PRIVACY.md) & [SECURITY.md](SECURITY.md) for Claude Desktop / Claude Code privacy-hardened profiles.)*
+*(Add `"--readonly"` in `args` to physically disable `py_exec`, or `"--sandbox"` to lock `py_exec` with an irreversible CPython `sys.addaudithook` blocking network, subprocesses, `.git`, `.env`/secrets, and paths outside `--workspace-root`. See [PRIVACY.md](PRIVACY.md) & [SECURITY.md](SECURITY.md) for Claude Desktop / Claude Code privacy-hardened profiles.)*
+
+<details>
+<summary><b>Remote MCP Mode (Streamable HTTP + Bearer Auth — for Claude Web / Remote Hosts)</b></summary>
+
+CodeModeAgy includes a zero-dependency **MCP Streamable HTTP (`2025-06-18`)** server (`http_server.py` / `server.py --http`) using Python's stdlib `ThreadingHTTPServer`:
+
+```bash
+# Local loopback (defaults to --readonly; auto-generates a 32-byte Bearer token if omitted)
+python -u server.py --http --workspace-root /path/to/your/project
+
+# Remote / behind HTTPS reverse proxy (non-loopback REQUIRES --auth-token AND --workspace-root)
+python -u server.py --http --sandbox \
+  --host 0.0.0.0 --port 8765 \
+  --workspace-root /path/to/your/project \
+  --auth-token "$CODEMODE_HTTP_TOKEN" \
+  --allowed-hosts mcp.example.com \
+  --allowed-origins https://claude.ai
+```
+
+- **Safe by default:** `--http` defaults to `--readonly` (exposing ONLY `cm_read`), enforces constant-time Bearer token auth (`Authorization: Bearer <token>`), validates `Host` and `Origin` headers against DNS rebinding/CSRF, caps payloads at `512 KB`, and enforces per-IP rate limiting (`120 req/min` default).
+- **HTTPS required for remote use:** `http_server.py` listens on plain HTTP; terminate TLS via Caddy, nginx, Cloudflare Tunnel, or Tailscale Serve before connecting from Claude Web or any remote host.
+
+</details>
 
 ### Google Antigravity (Full Plugin + `SessionStart` Hook + Sandbox CLI)
 
@@ -205,24 +228,40 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 ## Security & Safety Boundaries
 
-> **Privacy & Security Docs:** Read the full **[Privacy Policy (PRIVACY.md)](PRIVACY.md)** (data handling, tool-annotation alignment, zero telemetry, local retention & deletion) and **[Security Policy (SECURITY.md)](SECURITY.md)** (trust boundaries, hardened Claude configs, vulnerability reporting).
+> **Privacy & Security Docs:** Read the full **[Privacy Policy (PRIVACY.md)](PRIVACY.md)** (data handling, tool-annotation alignment, zero telemetry, local retention & deletion) and **[Security Policy (SECURITY.md)](SECURITY.md)** (trust boundaries, `--sandbox` & hardened Claude configs, vulnerability reporting).
 
-- **Default secret & credential-file privacy guard:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `git_diff_summary`, and `git()` automatically block sensitive secret files by default — `.env` / `.env.*` *(while preserving non-secret templates like `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, and `.ssh`/`.aws`/`.gnupg`/`.kube` directories (resolved across symlinks & Windows junctions). Set `CODEMODE_ALLOW_SECRETS=1` only if you intentionally opt in locally.
-- **Execution boundary honesty (`py_exec` vs `cm_read`):** `readOnlyHint: true` on `cm_read` and `ir_read` is MCP metadata for host policy/UX — not an OS security sandbox. Server-side code guarantees zero `exec()` and zero disk writes inside `cm_read`/`ir_read`, and `--readonly` physically removes `py_exec`/`py_reset`/`ir_write` from `tools/list` and rejects calls to them. In default `--split` mode, **`py_exec` executes Python at host user privilege** (same trust tier as shell execution); for untrusted repositories or strict compliance environments, use `--readonly --workspace-root <dir>` or run inside an OS container/VM.
-- **Workspace boundary, symlink/junction & `.git` guards:** Both `server.py` and `memir/server.py` support `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`) to hard-pin all operations to a single project tree. `apply_edits`, `read_slices`, `outline`, `cm_read`, and all `memir/` reads/writes resolve symlinks and Windows directory junctions (including dangling junctions via `lexists()` + `realpath()`), case-fold `.git` unconditionally (blocking `.GIT` on macOS and `.git.` trailing dots on Windows), and block `../`, outside paths, NUL bytes, and Windows ADS (`file:stream`). Standalone `memir/server.py` also enforces a `256 KB` write payload cap.
-- **Injection-hardened translators & read-only `git`:** Translators default to `dry_run=True`, block `@memir:begin/end` marker injection, refuse overwriting files without markers, and sanitize SQL/Python/TS identifiers, JSON-escaped JS routes (`hasOwnProperty` lookup), and CI YAML env/project names. `git()` enforces a strict read-only subcommand allowlist, blocks secret-file git specs (e.g., `HEAD:.env`), and sets `GIT_OPTIONAL_LOCKS=0` + `-c core.fsmonitor=false`.
-- **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero remote servers, zero background network calls, zero client binary patching. Tool outputs travel only over local stdio JSON-RPC to your configured MCP client.
+- **3 execution tiers (`--readonly` / `--sandbox` / `--split`):**
+  - **`--readonly`:** Physically removes `py_exec`, `py_reset`, and `ir_write` from `tools/list` and rejects calls to them (zero `exec()`, zero disk writes).
+  - **`--sandbox` (`CODEMODE_SANDBOX=1`):** Installs an irreversible CPython `sys.addaudithook` closure in `worker.py` before any user code runs — blocking outbound/inbound sockets & DNS, subprocess/shell spawning, native FFI (`ctypes`/`cffi`), Windows Registry, env tampering (`CODEMODE_*`/`PATH`), and file reads/writes/chdir outside `--workspace-root` or touching `.git`/secret files (`openWorldHint: false`). *Honesty note:* this is in-process CPython defense-in-depth, **not** an OS kernel sandbox; for hostile untrusted code, use `--readonly` or a Docker container/VM.
+  - **`--split` (default on stdio):** Static zero-exec `cm_read` + host-privilege `py_exec` (same trust tier as a local shell).
+- **Default secret & credential-file privacy guard:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `read_json`, `tree`, `git_diff_summary`, and `git()` automatically block or redact sensitive secret files by default — `.env` / `.env.*` *(preserving non-secret templates like `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, and `.ssh`/`.aws`/`.gnupg`/`.kube` directories (resolved across symlinks & Windows junctions, including parent-directory junctions). Set `CODEMODE_ALLOW_SECRETS=1` only if you intentionally opt in locally (blocked inside `--sandbox`).
+- **Workspace boundary, repo-aware RAM isolation & `.git` guards:** Both `server.py` and `memir/server.py` support `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`). Switching between distinct Git repositories on the `default` session automatically isolates RAM into `repo_<name>_<hash>` so stale variables never leak across repos (`CODEMODE_AUTO_REPO_ISOLATE=1` default). All path guards resolve symlinks and Windows directory junctions (incl. dangling junctions), block `.git`/`.GIT`/`.git.`, NUL bytes, and Windows ADS (`file:stream`).
+- **Injection-hardened translators, read-only `git` & Streamable HTTP defenses:** Translators default to `dry_run=True` and block `@memir:begin/end` marker injection. `git()` enforces a strict read-only allowlist, blocks raw blob dumps (`git show <blob_sha>`, `git cat-file -p`), `--ext-diff`/`--no-prefix`, and redacts secret diff blocks. Remote `--http` defaults to `--readonly`, requires Bearer auth + `--workspace-root` on non-loopback hosts, and enforces `Host`/`Origin` DNS-rebinding checks and per-IP rate limiting.
+- **100% local & zero dependencies:** Zero `pip` packages, zero telemetry, zero remote cloud backend, zero client binary patching.
+
+### Known Limitations & Tradeoffs
+
+- **No OS kernel sandbox in default `--split` mode:** `--sandbox` blocks Python-level network, subprocess, and outside/secret file access via `sys.addaudithook`, but true kernel isolation against adversarial code still requires `--readonly` or an OS container/VM.
+- **No native per-hunk IDE accept/reject cards for `py_exec`:** `apply_edits()` batches multi-file edits into 1 round-trip (with in-RAM `undo_edits()`), trading individual IDE hunk-approval buttons for lower turn count; use `--readonly` if your policy requires native per-hunk UI approval.
+- **Tiny repos (`<= 8` files) & small models (`flash-lite`):** Native parallel `read_file` beats running RepoMap on tiny repos; small models (`flash-lite` tier) lose accuracy when writing `py_exec` scripts (`77%` vs `100%`) and should use `--readonly`.
+- **Static heuristic call-graph (`callers:`):** Cannot prove dynamic dispatch (`getattr`, callbacks, runtime reflection) or replace a full LSP/type-checker; outside Python (`ast`), other languages use lightweight lexical scanners.
+- **Local runtime constraints:** Requires Python `>= 3.8` (optional `rg` accelerates search on multi-thousand-file repos); `16`-worker pool evicts idle sessions via LRU; `--http` terminates plain HTTP and requires an HTTPS reverse proxy before exposing beyond `127.0.0.1`.
 
 <details>
 <summary><b>Environment variables</b></summary>
 
 | Environment Variable | Values / Default | Purpose |
 |---|---|---|
-| `CODEMODE_MODE` | `split` (default) \| `readonly` \| `minimal` | Selects server toolset: 3-tool split-privilege, hard read-only (`cm_read` only), or 2-tool minimal |
+| `CODEMODE_MODE` | `split` (stdio) \| `readonly` (http default) \| `minimal` | Selects server toolset: 3-tool split-privilege, hard read-only (`cm_read` only), or 2-tool minimal |
+| `CODEMODE_SANDBOX` | `0` (default) \| `1` | Enables `--sandbox` irreversible `sys.addaudithook` lockdown inside `py_exec` workers |
 | `CODEMODE_WORKSPACE_ROOT` | *(unset)* \| `<dir>` | Hard workspace-root lock for `server.py` (`--workspace-root`); disables global cwd inference & outside writes |
-| `CODEMODE_ALLOW_SECRETS` | `0` (default) \| `1` | Opt-in override to allow reading/searching/editing `.env` and secret key/credential files (blocked by default) |
+| `CODEMODE_AUTO_REPO_ISOLATE` | `1` (default) \| `0` | Automatically isolates default-session RAM when switching between distinct Git repositories |
+| `CODEMODE_ALLOW_SECRETS` | `0` (default) \| `1` | Opt-in override to inspect/edit `.env` & secret files (blocked by default; ignored in `--sandbox`) |
+| `CODEMODE_HTTP_TOKEN` | *(auto on loopback)* \| `<secret>` | Bearer token for `server.py --http` (`--auth-token`; mandatory on non-loopback hosts) |
+| `CODEMODE_ALLOWED_HOSTS` / `_ORIGINS` | *(loopback default)* \| CSV | Allowed `Host` / `Origin` values for DNS-rebinding & CORS validation in `--http` mode |
+| `CODEMODE_HTTP_RPM` | `120` (default) | Per-IP requests-per-minute rate limit in `--http` mode |
 | `CODEMODE_TOOL_LOADING` | `auto` (default) \| `eager` \| `lazy` | Overrides Antigravity tool loading mode during `install_antigravity.py --write` |
-| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` to write outside `cwd` (blocked by default; disabled under `CODEMODE_WORKSPACE_ROOT`) |
+| `CODE_MODE_ALLOW_OUTSIDE_CWD` | `0` (default) \| `1` | Allows `apply_edits` outside `cwd` (blocked by default; disabled under `CODEMODE_WORKSPACE_ROOT` / `--sandbox`) |
 | `MEMIR_WORKSPACE_ROOT` | *(unset)* \| `<dir>` | Hard workspace-root lock for standalone `memir/server.py` (`--workspace-root`) |
 | `PYTHONUTF8` | `1` (auto-set in workers) | Ensures consistent UTF-8 I/O on Windows consoles & pipes |
 
@@ -259,8 +298,9 @@ When many MCP servers/skills exceed Antigravity's `customization_budget`, it evi
 ## Development & CI
 
 ```bash
-python -u test_client.py            # 39-group MCP JSON-RPC, Swarm, .venv, diff, slices & CLI suite
-python -u tests/test_memir.py       # 10-group MemIR call-graph, cache, handoff, translator & security suite
+python -u test_client.py            # 42-group MCP JSON-RPC, Swarm, --sandbox, repo-isolation, .venv & CLI suite
+python -u tests/test_memir.py       # 11-group MemIR call-graph, cache, handoff, translator & privacy suite
+python -u tests/test_http_mcp.py    # Remote Streamable HTTP, Bearer auth, DNS-rebinding & HTTP sandbox suite
 python -u install_antigravity.py --doctor
 ```
 

@@ -18,12 +18,31 @@ import json
 import os
 import re
 import shlex
-import shutil
-import signal
-import subprocess
 import sys
-import tempfile
 import time
+
+if os.environ.get("CODEMODE_SANDBOX") == "1":
+    shutil = None
+    signal = None
+    subprocess = None
+else:
+    import shutil
+    import signal
+    import subprocess
+
+
+def _mkstemp_local(prefix, dir_path):
+    """Create a unique temp file via O_CREAT|O_EXCL without importing tempfile/shutil/_winapi."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    base_dir = dir_path or "."
+    for _ in range(32):
+        cand = os.path.join(base_dir, prefix + os.urandom(8).hex() + ".tmp")
+        try:
+            fd = os.open(cand, flags, 0o600)
+            return fd, cand
+        except FileExistsError:
+            continue
+    raise OSError("Failed to allocate unique temp file in %s" % base_dir)
 
 SKIP_DIRS = {
     ".git",
@@ -592,7 +611,7 @@ def _has_git_repo(root_abs):
 
 def _git_list_files(root_abs):
     """Return list of relative POSIX paths under `root_abs` respecting `.gitignore`, or None."""
-    if not os.path.isdir(root_abs) or not _has_git_repo(root_abs):
+    if subprocess is None or not os.path.isdir(root_abs) or not _has_git_repo(root_abs):
         return None
     git_bin = shutil.which("git")
     if not git_bin:
@@ -794,6 +813,8 @@ def _grep_with_rg(
 ):
     if _should_skip_sensitive(root_abs):
         return SearchList()
+    if subprocess is None:
+        return None
     rg_bin = shutil.which("rg")
     if not rg_bin:
         return None
@@ -1424,6 +1445,8 @@ def _git_repo_toplevel(work_dir, timeout=5):
 
 def git(*args, cwd=None, timeout=15):
     """Run a strict read-only git query safely (hardened, no index lock, secret-file redacted)."""
+    if subprocess is None:
+        raise PermissionError("[sandbox] Subprocess execution (git) is disabled in --sandbox mode.")
     tokens = []
     if len(args) == 1 and isinstance(args[0], str):
         tokens = shlex.split(args[0], posix=(os.name != "nt"))
@@ -1530,6 +1553,8 @@ def _extract_diff_file_path(block):
 
 
 def _run_git_raw(args, cwd=None, timeout=15):
+    if subprocess is None:
+        raise PermissionError("[sandbox] Subprocess execution (git) is disabled in --sandbox mode.")
     work_dir = os.path.abspath(cwd) if cwd else os.getcwd()
     cmd = ["git"] + _HARDENED_GIT_PREFIX + list(args)
     return subprocess.run(
@@ -2790,7 +2815,7 @@ def _commit_planned_write(plan):
     out_bytes = (b"\xef\xbb\xbf" if plan["has_bom"] else b"") + out_text.encode("utf-8")
 
     # Preserve in-workspace symlink target by writing atomically in target's directory
-    fd, tmp_path = tempfile.mkstemp(prefix=".cm_edit_", dir=parent or ".")
+    fd, tmp_path = _mkstemp_local(".cm_edit_", parent or ".")
     try:
         with os.fdopen(fd, "wb") as fh:
             fh.write(out_bytes)
@@ -2969,7 +2994,7 @@ def undo_edits(steps=1):
                     parent = os.path.dirname(target_path)
                     if parent:
                         os.makedirs(parent, exist_ok=True)
-                    fd, tmp_path = tempfile.mkstemp(prefix=".cm_undo_", dir=parent or ".")
+                    fd, tmp_path = _mkstemp_local(".cm_undo_", parent or ".")
                     try:
                         with os.fdopen(fd, "wb") as fh:
                             fh.write(rec["orig_bytes"] or b"")
@@ -3122,6 +3147,8 @@ def use_venv(path=None, force_sys_path=False):
 
 def venv_exec(code, venv=None, cwd=None, timeout=60, max_chars=7500):
     """Execute Python code directly inside a project's .venv interpreter (safe for C-extensions & any Python version)."""
+    if subprocess is None:
+        raise PermissionError("[sandbox] Subprocess execution (venv_exec) is disabled in --sandbox mode.")
     vdir = _find_venv_dir(venv or cwd)
     if not vdir:
         raise FileNotFoundError(
@@ -3265,6 +3292,8 @@ def _run_one_check(spec, default_cwd, default_timeout, deadline, use_venv=True):
     env = os.environ.copy()
     env.setdefault("NO_COLOR", "1")
     env.setdefault("PYTHONUTF8", "1")
+    if subprocess is None:
+        raise PermissionError("[sandbox] Subprocess execution (run_checks) is disabled in --sandbox mode.")
     if use_venv:
         v_hint = use_venv if isinstance(use_venv, str) else work_dir
         vdir = _find_venv_dir(v_hint)

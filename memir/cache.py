@@ -8,7 +8,6 @@ from __future__ import annotations
 
 import json
 import os
-import tempfile
 from datetime import datetime, timezone
 from typing import Dict, List, Optional, Sequence, Tuple
 
@@ -178,7 +177,19 @@ def atomic_write_text(root: str, rel_or_abs_path: str, content: str) -> str:
     if os.path.islink(real_full):
         raise ValueError("Refusing to overwrite symlink target: %s" % rel_or_abs_path)
     ensure_within_root(os.path.realpath(os.path.abspath(root)), real_full, block_git=True)
-    fd, tmp_path = tempfile.mkstemp(prefix=".memir_tmp_", dir=real_parent)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    fd = None
+    tmp_path = None
+    for _ in range(32):
+        cand = os.path.join(real_parent, ".memir_tmp_" + os.urandom(8).hex() + ".tmp")
+        try:
+            fd = os.open(cand, flags, 0o600)
+            tmp_path = cand
+            break
+        except FileExistsError:
+            continue
+    if fd is None or tmp_path is None:
+        raise OSError("Failed to allocate temp file in %s" % real_parent)
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
             fh.write(content)

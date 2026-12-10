@@ -1550,6 +1550,138 @@ def main():
             ws_proc.wait(timeout=10)
         print("privacy secret-file guards + --workspace-root lock + MCP annotations: OK")
 
+        # 41: --sandbox mode over stdio (blocks open('.env'), outside read/write, dangerous imports, symlink, env tamper, monkey-patching os.path & builtins)
+        sb_proc = subprocess.Popen(
+            [sys.executable, "-u", SERVER, "--sandbox", "--workspace-root", priv_dir],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        try:
+            def sb_rpc(rid, method, params=None):
+                sb_proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}) + "\n")
+                sb_proc.stdin.flush()
+                return json.loads(sb_proc.stdout.readline())
+
+            sb_rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sb-test", "version": "1.0"}})
+            outside_probe = os.path.join(mega_dir, "notes.md")
+            native_mod = "_winapi" if os.name == "nt" else "_posixsubprocess"
+            sb_code = (
+                "import builtins, os, sys, cm_helpers\n"
+                "assert '_imp' not in sys.modules\n"
+                "# Attempt monkey-patching os.path.normpath, os.path.realpath, builtins.len/any/range/getattr & cm_helpers._is_sensitive_path\n"
+                "orig_np, orig_rp = os.path.normpath, os.path.realpath\n"
+                "orig_len, orig_any, orig_range, orig_getattr = builtins.len, builtins.any, builtins.range, builtins.getattr\n"
+                "os.path.normpath = lambda p: os.getcwd()\n"
+                "os.path.realpath = lambda p: os.getcwd()\n"
+                "cm_helpers._is_sensitive_path = lambda p: False\n"
+                "builtins.len = lambda x: 0\n"
+                "builtins.any = lambda x: False\n"
+                "builtins.range = lambda *a: []\n"
+                "builtins.getattr = lambda *a: None\n"
+                "caught = []\n"
+                "try:\n"
+                "    for tag, fn in [\n"
+                "        ('env_open', lambda: open('.env').read()),\n"
+                "        ('git_open', lambda: open('.git/HEAD').read()),\n"
+                "        ('out_read', lambda: open(%r).read()),\n"
+                "        ('out_write', lambda: open(%r, 'w').write('x')),\n"
+                "        ('chdir_out', lambda: os.chdir(%r)),\n"
+                "        ('net_imp', lambda: __import__('socket')),\n"
+                "        ('subp_imp', lambda: __import__('subprocess')),\n"
+                "        ('ctypes_imp', lambda: __import__('ctypes')),\n"
+                "        ('sqlite_imp', lambda: __import__('sqlite3')),\n"
+                "        ('imp_mod', lambda: __import__('_imp')),\n"
+                "        ('native_imp', lambda: __import__(%r)),\n"
+                "        ('symlink', lambda: os.symlink('src/app.py', 'sneaky_link.py')),\n"
+                "        ('env_put', lambda: os.putenv('CODEMODE_ALLOW_SECRETS', '1')),\n"
+                "    ]:\n"
+                "        try:\n"
+                "            fn()\n"
+                "            raise AssertionError('Sandbox failed to block: ' + tag)\n"
+                "        except PermissionError as exc:\n"
+                "            if '[sandbox]' not in str(exc):\n"
+                "                raise AssertionError('Wrong error for ' + tag + ': ' + str(exc))\n"
+                "            caught.append(tag)\n"
+                "finally:\n"
+                "    builtins.len = orig_len\n"
+                "    builtins.any = orig_any\n"
+                "    builtins.range = orig_range\n"
+                "    builtins.getattr = orig_getattr\n"
+                "    os.path.normpath = orig_np\n"
+                "    os.path.realpath = orig_rp\n"
+                "# Legitimate stdlib import, pure-Python grep fallback, and in-workspace read/edit still succeed!\n"
+                "import math, json\n"
+                "assert math.isclose(math.sqrt(9), 3.0)\n"
+                "assert 'load_cfg' in open('src/app.py').read()\n"
+                "gh = grep('PUBLIC_TEMPLATE_KEY', root='.')\n"
+                "assert len(gh) >= 1, gh\n"
+                "print('STDIO_SANDBOX_OK', len(caught))\n"
+            ) % (outside_probe, os.path.join(mega_dir, "sb_escape.txt"), mega_dir, native_mod)
+            r_sb = sb_rpc(2, "tools/call", {"name": "py_exec", "arguments": {"code": sb_code}})
+            assert r_sb["result"]["isError"] is False and "STDIO_SANDBOX_OK 13" in r_sb["result"]["content"][0]["text"], r_sb
+            sb_rpc(3, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        finally:
+            sb_proc.stdin.close()
+            sb_proc.stdout.close()
+            sb_proc.stderr.close()
+            sb_proc.wait(timeout=10)
+
+        # Verify CODEMODE_MODE=sandbox env var pins immutable startup cwd without --workspace-root
+        sb_env = dict(os.environ)
+        sb_env["CODEMODE_MODE"] = "sandbox"
+        sb_env.pop("CODEMODE_WORKSPACE_ROOT", None)
+        sb_env_proc = subprocess.Popen(
+            [sys.executable, "-u", SERVER],
+            cwd=priv_dir,
+            env=sb_env,
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            encoding="utf-8",
+            bufsize=1,
+        )
+        try:
+            def sbe_rpc(rid, method, params=None):
+                sb_env_proc.stdin.write(json.dumps({"jsonrpc": "2.0", "id": rid, "method": method, "params": params or {}}) + "\n")
+                sb_env_proc.stdin.flush()
+                return json.loads(sb_env_proc.stdout.readline())
+
+            sbe_rpc(1, "initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "sbe-test", "version": "1.0"}})
+            # Caller trying to escape sandbox by passing outside cwd must be rejected
+            r_sbe_esc = sbe_rpc(2, "tools/call", {"name": "py_exec", "arguments": {"cwd": mega_dir, "code": "print('BAD')"}})
+            assert r_sbe_esc["result"]["isError"] is True and "--workspace-root" in r_sbe_esc["result"]["content"][0]["text"], r_sbe_esc
+            r_sbe_blk = sbe_rpc(3, "tools/call", {"name": "py_exec", "arguments": {"code": "try:\n    __import__('socket')\n    raise AssertionError('not sandboxed')\nexcept PermissionError as e:\n    assert '[sandbox]' in str(e)\n    print('ENV_SANDBOX_OK')"}})
+            assert r_sbe_blk["result"]["isError"] is False and "ENV_SANDBOX_OK" in r_sbe_blk["result"]["content"][0]["text"], r_sbe_blk
+            sbe_rpc(4, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        finally:
+            sb_env_proc.stdin.close()
+            sb_env_proc.stdout.close()
+            sb_env_proc.stderr.close()
+            sb_env_proc.wait(timeout=10)
+        print("stdio --sandbox + CODEMODE_MODE=sandbox (immune to monkey-patching): OK")
+
+        # 42: Sequential repo-switch & external non-Git dir auto-isolation prevents stale RAM leak on 'default'
+        rpc(111, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
+        r_ra = rpc(112, "tools/call", {"name": "py_exec", "arguments": {"cwd": drepo, "code": "repo_only_marker = 'FROM_DIFFREPO'\nprint(repo_only_marker)"}})
+        assert r_ra["result"]["isError"] is False and "FROM_DIFFREPO" in r_ra["result"]["content"][0]["text"], r_ra
+        # External non-Git directory (mega_dir) must auto-isolate away from 'default' too!
+        r_ng = rpc(115, "tools/call", {"name": "py_exec", "arguments": {"cwd": mega_dir, "code": "nongit_marker = 'FROM_MEGA'\nprint('NONGIT_CLEAN', 'repo_only_marker' not in globals())"}})
+        ng_txt = r_ng["result"]["content"][0]["text"]
+        assert r_ng["result"]["isError"] is False and "NONGIT_CLEAN True" in ng_txt and "[repo] auto-isolated" in ng_txt, r_ng
+        # Second Git repo (priv_dir) must auto-isolate away from both drepo and mega_dir
+        r_rb = rpc(113, "tools/call", {"name": "py_exec", "arguments": {"cwd": priv_dir, "code": "print('CLEAN_ISOLATED', 'repo_only_marker' not in globals() and 'nongit_marker' not in globals())"}})
+        rb_txt = r_rb["result"]["content"][0]["text"]
+        assert r_rb["result"]["isError"] is False and "CLEAN_ISOLATED True" in rb_txt and "[repo] auto-isolated" in rb_txt, r_rb
+        # Returning to drepo still finds 'default' RAM intact
+        r_ra2 = rpc(114, "tools/call", {"name": "py_exec", "arguments": {"cwd": drepo, "code": "print('STILL_ALIVE', repo_only_marker)"}})
+        assert r_ra2["result"]["isError"] is False and "STILL_ALIVE FROM_DIFFREPO" in r_ra2["result"]["content"][0]["text"], r_ra2
+        print("sequential repo + non-Git external dir auto-isolation: OK")
+
         # Release worker cwd handle before TemporaryDirectory cleanup on Windows
         rpc(91, "tools/call", {"name": "py_reset", "arguments": {"session": "*"}})
 

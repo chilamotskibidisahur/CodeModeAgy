@@ -15,8 +15,12 @@ import hashlib
 import json
 import os
 import re
-import subprocess
 import threading
+
+if os.environ.get("CODEMODE_SANDBOX") == "1":
+    subprocess = None
+else:
+    import subprocess
 from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Tuple
 
@@ -84,7 +88,7 @@ def discover_files(root: str) -> Tuple[List[str], int]:
     rel_candidates: List[str] = []
     used_git = False
 
-    if os.path.exists(os.path.join(root_abs, ".git")):
+    if subprocess is not None and os.path.exists(os.path.join(root_abs, ".git")):
         try:
             git_env = os.environ.copy()
             git_env["GIT_OPTIONAL_LOCKS"] = "0"
