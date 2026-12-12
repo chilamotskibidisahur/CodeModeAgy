@@ -44,6 +44,9 @@ jobs:
         if: runner.os != 'Windows'
         run: python -u tests/test_sandbox_posix.py
 
+      - name: Run server mode / --guard flag parsing suite
+        run: python -u tests/test_modes.py
+
       - name: Verify installer & doctor health check
         run: |
           python -u install_antigravity.py --write

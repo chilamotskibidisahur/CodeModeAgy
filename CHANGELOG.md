@@ -5,9 +5,14 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 > Note: pre-`1.0.0` internal prototypes were tagged `v3.x` in early commit messages. Public versioning restarted at `1.0.0`.
 
-## [Unreleased]
+## [1.2.1] - 2026-12-12
+
+### Added
+- `--guard` CLI flag and `CODEMODE_MODE=guard` as aliases of `--sandbox`, with docs reframed to describe it as an in-process **guardrail** (not an OS sandbox). `--sandbox` keeps working unchanged.
+- `tests/test_modes.py` for server mode / `--sandbox` / `--guard` flag parsing (added to CI).
 
 ### Changed
+- `test_client.py` converted from one sequential assert script into a stdlib `unittest` suite (`test_00`..`test_42`, one test per group): a failing group no longer stops the rest, and failures are reported by name. All 241 assertions preserved; `python -u test_client.py` remains the entry point.
 - **Scope clarified into Core / Optional / Experimental tiers** (README + README.vi). Core = `cm_read` + `py_exec` + MemIR map; Optional = `--sandbox`, `--http`, standalone MemIR server/CLI, Antigravity installer; Experimental = MemIR selective translators.
 - MemIR translators (`data_api`, `scene_ci`) are now **experimental and lazy-loaded**: `import memir` and all read paths no longer import `memir.translators`; it loads only when `compile_ir` / `ir_write(op="compile")` / `python -m memir compile` is used.
 - `compile_ir` is **no longer preloaded into `py_exec` globals** (25 helpers instead of 26) and was removed from the agent routing rules. It remains available as `cm_helpers.compile_ir(...)`, `memir.compile_ir(...)`, `ir_write(op="compile")`, and the CLI.
@@ -63,6 +68,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Added
 - First public release: split-privilege `cm_read` (static, zero-exec) + persistent `py_exec` REPL, `--readonly`/`--minimal` modes, mega-diff top dirs, Python/Luau outline signatures, `files:`/`count:` search, Swarm worktree isolation with a 16-session LRU pool, and the self-contained plugin sandbox CLI.
 
+[1.2.1]: https://github.com/memir-dev/CodeModeAgy/compare/v1.2.0...v1.2.1
 [1.2.0]: https://github.com/memir-dev/CodeModeAgy/compare/4504cba...v1.2.0
 [1.1.2]: https://github.com/memir-dev/CodeModeAgy/compare/0a5676b...4504cba
 [1.1.1]: https://github.com/memir-dev/CodeModeAgy/compare/fc2e1d8...0a5676b

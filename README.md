@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#quick-start)
-[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2ea44f)](#the-3-mcp-tools--25-preloaded-helpers)
+[![Version 1.2.1](https://img.shields.io/badge/version-1.2.1-2ea44f)](#the-3-mcp-tools--25-preloaded-helpers)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#security--safety-boundaries)
 [![Privacy Policy](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%200%20telemetry-2ea44f)](PRIVACY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -35,7 +35,7 @@ A local [MCP](https://modelcontextprotocol.io/) server that pairs a **static rea
 | Tier | What | Enabled by default? | Stability |
 |---|---|---|---|
 | **Core** | `cm_read` (search / outline / slices / diff / MemIR `map`, `callers:`, `handoff:`) · `py_exec` + `py_reset` with 25 preloaded helpers · secret-file guards · `--readonly` · `--workspace-root` | Yes (stdio) | Stable — covered by CI on Windows, Ubuntu, macOS |
-| **Optional** | `--sandbox` (in-process CPython guardrail for `py_exec`) · `--http` remote Streamable HTTP transport · standalone MemIR server/CLI (`memir/server.py`, `python -m memir`) · Antigravity plugin installer & `SessionStart` hook | No — pass a flag or run separately | Stable, but read the trade-offs in [SECURITY.md](SECURITY.md) |
+| **Optional** | `--sandbox` / `--guard` (in-process CPython **guardrail** for `py_exec` — not an OS sandbox) · `--http` remote Streamable HTTP transport · standalone MemIR server/CLI (`memir/server.py`, `python -m memir`) · Antigravity plugin installer & `SessionStart` hook | No — pass a flag or run separately | Stable, but read the trade-offs in [SECURITY.md](SECURITY.md) |
 | **Experimental** | MemIR selective translators (`ir_write(op="compile")`, `python -m memir compile`; adapters `data_api`, `scene_ci`) | No — never loaded unless you call `compile` | May change or be removed; not part of the agent routing rules |
 
 > If you only want the core: run `server.py` (or `server.py --readonly`) and ignore everything else.
@@ -257,7 +257,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 - **3 execution tiers (`--readonly` / `--sandbox` / `--split`):**
   - **`--readonly`:** Physically removes `py_exec`, `py_reset`, and `ir_write` from `tools/list` and rejects calls to them (zero `exec()`, zero disk writes).
-  - **`--sandbox` (`CODEMODE_SANDBOX=1`):** Installs an irreversible CPython `sys.addaudithook` closure in `worker.py` before any user code runs — blocking outbound/inbound sockets & DNS, subprocess/shell spawning, native FFI (`ctypes`/`cffi`), Windows Registry, env tampering (`CODEMODE_*`/`PATH`), and file reads/writes/chdir outside `--workspace-root` or touching `.git`/secret files (`openWorldHint: false`). *Honesty note:* this is in-process CPython defense-in-depth, **not** an OS kernel sandbox; for hostile untrusted code, use `--readonly` or a Docker container/VM.
+  - **`--sandbox` / `--guard` (`CODEMODE_SANDBOX=1`, `CODEMODE_MODE=guard`) — a guardrail, not a sandbox:** Installs an irreversible CPython `sys.addaudithook` closure in `worker.py` before any user code runs — blocking outbound/inbound sockets & DNS, subprocess/shell spawning, native FFI (`ctypes`/`cffi`), Windows Registry, env tampering (`CODEMODE_*`/`PATH`), and file reads/writes/chdir outside `--workspace-root` or touching `.git`/secret files (`openWorldHint: false`). *Honesty note:* this is in-process CPython defense-in-depth, **not** an OS kernel sandbox; for hostile untrusted code, use `--readonly` or a Docker container/VM.
   - **`--split` (default on stdio):** Static zero-exec `cm_read` + host-privilege `py_exec` (same trust tier as a local shell).
 - **Default secret & credential-file privacy guard:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `read_json`, `tree`, `git_diff_summary`, and `git()` automatically block or redact sensitive secret files by default — `.env` / `.env.*` *(preserving non-secret templates like `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, and `.ssh`/`.aws`/`.gnupg`/`.kube` directories (resolved across symlinks & Windows junctions, including parent-directory junctions). Set `CODEMODE_ALLOW_SECRETS=1` only if you intentionally opt in locally (blocked inside `--sandbox`).
 - **Workspace boundary, repo-aware RAM isolation & `.git` guards:** Both `server.py` and `memir/server.py` support `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`). Switching between distinct Git repositories on the `default` session automatically isolates RAM into `repo_<name>_<hash>` so stale variables never leak across repos (`CODEMODE_AUTO_REPO_ISOLATE=1` default). All path guards resolve symlinks and Windows directory junctions (incl. dangling junctions), block `.git`/`.GIT`/`.git.`, NUL bytes, and Windows ADS (`file:stream`).
@@ -277,7 +277,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 | Environment Variable | Values / Default | Purpose |
 |---|---|---|
-| `CODEMODE_MODE` | `split` (stdio) \| `readonly` (http default) \| `minimal` | Selects server toolset: 3-tool split-privilege, hard read-only (`cm_read` only), or 2-tool minimal |
+| `CODEMODE_MODE` | `split` (stdio) \| `readonly` (http default) \| `minimal` \| `sandbox` / `guard` | Selects server toolset: 3-tool split-privilege, hard read-only (`cm_read` only), 2-tool minimal, or split + `--sandbox` guardrail |
 | `CODEMODE_SANDBOX` | `0` (default) \| `1` | Enables `--sandbox` irreversible `sys.addaudithook` lockdown inside `py_exec` workers |
 | `CODEMODE_WORKSPACE_ROOT` | *(unset)* \| `<dir>` | Hard workspace-root lock for `server.py` (`--workspace-root`); disables global cwd inference & outside writes |
 | `CODEMODE_AUTO_REPO_ISOLATE` | `1` (default) \| `0` | Automatically isolates default-session RAM when switching between distinct Git repositories |
@@ -327,6 +327,7 @@ python -u test_client.py            # 42-group MCP JSON-RPC, Swarm, --sandbox, r
 python -u tests/test_memir.py       # 11-group MemIR call-graph, cache, handoff, experimental translator & privacy suite
 python -u tests/test_http_mcp.py    # Remote Streamable HTTP, Bearer auth, DNS-rebinding & HTTP sandbox suite
 python -u tests/test_sandbox_posix.py  # POSIX-only: --sandbox symlink + '..' traversal regression (skipped on Windows)
+python -u tests/test_modes.py       # Server mode / --sandbox / --guard flag parsing
 python -u install_antigravity.py --doctor
 ```
 

@@ -6,7 +6,7 @@
 
 [![CI](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml/badge.svg)](https://github.com/memir-dev/CodeModeAgy/actions/workflows/ci.yml)
 [![Python 3.8+](https://img.shields.io/badge/python-3.8%2B-3776AB?logo=python&logoColor=white)](#cài-đặt-nhanh)
-[![Version 1.2.0](https://img.shields.io/badge/version-1.2.0-2ea44f)](#3-mcp-tool--25-helper-nạp-sẵn)
+[![Version 1.2.1](https://img.shields.io/badge/version-1.2.1-2ea44f)](#3-mcp-tool--25-helper-nạp-sẵn)
 [![Zero Dependencies](https://img.shields.io/badge/dependencies-zero-38BDF8)](#bảo-mật--biên-thực-thi)
 [![Privacy Policy](https://img.shields.io/badge/privacy-100%25%20local%20%C2%B7%200%20telemetry-2ea44f)](PRIVACY.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
@@ -35,7 +35,7 @@ Một [MCP](https://modelcontextprotocol.io/) server cục bộ kết hợp **b�
 | Tầng | Thành phần | Bật mặc định? | Độ ổn định |
 |---|---|---|---|
 | **Lõi** | `cm_read` (search / outline / slices / diff / MemIR `map`, `callers:`, `handoff:`) · `py_exec` + `py_reset` với 25 helper nạp sẵn · chặn file bí mật · `--readonly` · `--workspace-root` | Có (stdio) | Ổn định — CI chạy trên Windows, Ubuntu, macOS |
-| **Tùy chọn** | `--sandbox` (hàng rào CPython trong tiến trình cho `py_exec`) · `--http` (kết nối từ xa Streamable HTTP) · MemIR server/CLI độc lập (`memir/server.py`, `python -m memir`) · bộ cài plugin Antigravity & hook `SessionStart` | Không — phải truyền cờ hoặc chạy riêng | Ổn định, nhưng hãy đọc đánh đổi trong [SECURITY.md](SECURITY.md) |
+| **Tùy chọn** | `--sandbox` / `--guard` (**hàng rào** CPython trong tiến trình cho `py_exec`, không phải sandbox cấp OS) · `--http` (kết nối từ xa Streamable HTTP) · MemIR server/CLI độc lập (`memir/server.py`, `python -m memir`) · bộ cài plugin Antigravity & hook `SessionStart` | Không — phải truyền cờ hoặc chạy riêng | Ổn định, nhưng hãy đọc đánh đổi trong [SECURITY.md](SECURITY.md) |
 | **Thử nghiệm** | Bộ dịch chọn lọc của MemIR (`ir_write(op="compile")`, `python -m memir compile`; adapter `data_api`, `scene_ci`) | Không — chỉ được nạp khi bạn gọi `compile` | Có thể thay đổi hoặc bị gỡ; không nằm trong luật điều hướng agent |
 
 > Chỉ cần phần lõi? Chạy `server.py` (hoặc `server.py --readonly`) và bỏ qua phần còn lại.
@@ -257,7 +257,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 - **3 tầng thực thi rõ ràng (`--readonly` / `--sandbox` / `--split`):**
   - **`--readonly`:** Gỡ hẳn `py_exec`, `py_reset` và `ir_write` khỏi `tools/list` và từ chối mọi lời gọi (0 `exec()`, 0 ghi đĩa).
-  - **`--sandbox` (`CODEMODE_SANDBOX=1`):** Cài `sys.addaudithook` đóng gói dạng closure bất khả đảo ngược trong `worker.py` trước khi chạy code người dùng — chặn toàn bộ socket/DNS, `subprocess`/`os.system`, native FFI (`ctypes`/`cffi`), Windows Registry, sửa biến môi trường bảo vệ (`CODEMODE_*`/`PATH`), và đọc/ghi/`chdir` ngoài `--workspace-root` hoặc đụng `.git`/file bí mật (`openWorldHint: false`). *Lưu ý minh bạch:* đây là lớp phòng thủ chiều sâu trong tiến trình CPython, **không phải sandbox cấp nhân OS**; với code thù địch không tin cậy, hãy dùng `--readonly` hoặc chạy trong Docker/VM.
+  - **`--sandbox` / `--guard` (`CODEMODE_SANDBOX=1`, `CODEMODE_MODE=guard`), là hàng rào chứ không phải sandbox:** Cài `sys.addaudithook` đóng gói dạng closure bất khả đảo ngược trong `worker.py` trước khi chạy code người dùng — chặn toàn bộ socket/DNS, `subprocess`/`os.system`, native FFI (`ctypes`/`cffi`), Windows Registry, sửa biến môi trường bảo vệ (`CODEMODE_*`/`PATH`), và đọc/ghi/`chdir` ngoài `--workspace-root` hoặc đụng `.git`/file bí mật (`openWorldHint: false`). *Lưu ý minh bạch:* đây là lớp phòng thủ chiều sâu trong tiến trình CPython, **không phải sandbox cấp nhân OS**; với code thù địch không tin cậy, hãy dùng `--readonly` hoặc chạy trong Docker/VM.
   - **`--split` (mặc định trên stdio):** Kết hợp `cm_read` chỉ đọc tĩnh và `py_exec` ngang quyền user hệ điều hành.
 - **Chặn mặc định file bí mật & credential:** `cm_read`, `ir_read`, `ir_write`, `apply_edits`, `find_files`, `fuzzy_files`, `grep`, `outline`, `read_slices`, `read_json`, `tree`, `git_diff_summary` và `git()` tự động chặn/che các file nhạy cảm theo mặc định — `.env` / `.env.*` *(vẫn giữ file mẫu như `.env.example`, `.env.sample`, `.env.template`)*, `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.jks`, `*.kdbx`, `id_rsa`, `id_ed25519`, `.npmrc`, `.pypirc`, `.netrc`, `.git-credentials`, `credentials.json`, `service-account*.json`, `client_secret*.json`, `secrets.{json,yaml,yml,toml,ini}`, và thư mục `.ssh`/`.aws`/`.gnupg`/`.kube` (giải quyết xuyên symlink & Windows junction, kể cả junction thư mục cha). Chỉ bật `CODEMODE_ALLOW_SECRETS=1` nếu chủ động muốn đọc cục bộ (bị khóa cứng trong `--sandbox`).
 - **Khóa phạm vi workspace, tự cô lập RAM theo repo & chặn `.git`:** Cả `server.py` và `memir/server.py` đều hỗ trợ `--workspace-root <dir>` (`CODEMODE_WORKSPACE_ROOT` / `MEMIR_WORKSPACE_ROOT`). Khi đổi giữa hai Git repo khác nhau trên phiên `default`, server tự tách sang session `repo_<name>_<hash>` để biến cũ không bao giờ lẫn sang repo mới (`CODEMODE_AUTO_REPO_ISOLATE=1` mặc định). Mọi kiểm tra đường dẫn đều xử lý symlink/dangling junction, `.git`/`.GIT`/`.git.`, byte NUL và Windows ADS.
@@ -277,7 +277,7 @@ python ~/.gemini/config/plugins/code-mode/cm_helpers.py --cwd /repo diff HEAD --
 
 | Biến môi trường | Giá trị / Mặc định | Công dụng |
 |---|---|---|
-| `CODEMODE_MODE` | `split` (stdio) \| `readonly` (mặc định http) \| `minimal` | Chọn bộ tool: tách quyền 3 tool, chỉ đọc cứng (`cm_read`), hoặc tối giản 2 tool |
+| `CODEMODE_MODE` | `split` (stdio) \| `readonly` (mặc định http) \| `minimal` \| `sandbox` / `guard` | Chọn bộ tool: tách quyền 3 tool, chỉ đọc cứng (`cm_read`), tối giản 2 tool, hoặc tách quyền + hàng rào `--sandbox` |
 | `CODEMODE_SANDBOX` | `0` (mặc định) \| `1` | Bật `--sandbox` khóa `py_exec` bằng `sys.addaudithook` bất khả đảo ngược |
 | `CODEMODE_WORKSPACE_ROOT` | *(trống)* \| `<dir>` | Khóa cứng thư mục gốc cho `server.py` (`--workspace-root`); tắt suy đoán `cwd` toàn cục & chặn ghi ngoài gốc |
 | `CODEMODE_AUTO_REPO_ISOLATE` | `1` (mặc định) \| `0` | Tự cô lập RAM sang session riêng khi đổi Git repo trên phiên `default` |
@@ -327,6 +327,7 @@ python -u test_client.py            # 42 nhóm test MCP JSON-RPC, Swarm, --sandb
 python -u tests/test_memir.py       # 11 nhóm test MemIR call-graph, cache, handoff, bộ dịch thử nghiệm & quyền riêng tư
 python -u tests/test_http_mcp.py    # Bộ test Remote Streamable HTTP, Bearer auth, DNS-rebinding & HTTP sandbox
 python -u tests/test_sandbox_posix.py  # Chỉ POSIX: test hồi quy symlink + '..' của --sandbox (bỏ qua trên Windows)
+python -u tests/test_modes.py       # Test parse chế độ server / --sandbox / --guard
 python -u install_antigravity.py --doctor
 ```
 

@@ -39,7 +39,7 @@ from .syntax import (
     slice_utf8_bytes,
 )
 
-__version__ = "1.2.0"
+__version__ = "1.2.1"
 
 # Experimental selective translators (data_api, scene_ci) are NOT part of the core RepoMap engine.
 # They are imported lazily on first access so `import memir` stays lean and core reads never load them.
